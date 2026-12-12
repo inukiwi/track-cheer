@@ -1,0 +1,322 @@
+<template>
+  <main class="register-page">
+    <m3e-card class="register-card">
+      <div slot="header" class="register-header">
+        <m3e-heading level="1" size="small" variant="headline">Track &amp; Cheer</m3e-heading>
+        <p class="subtitle">Create your account</p>
+      </div>
+
+      <div v-if="checkingConfig" slot="content" class="state-center">
+        <m3e-loading-indicator />
+      </div>
+
+      <div v-else-if="configError" slot="content" class="register-form">
+        <p class="error-banner" role="alert">
+          {{ configError }}
+        </p>
+
+        <m3e-button
+          class="submit-button"
+          type="button"
+          variant="tonal"
+          @click="checkRegistrationStatus(true)"
+        >
+          Retry
+        </m3e-button>
+
+        <p class="auth-footer">
+          <router-link class="auth-link" :to="loginLink">Back to sign in</router-link>
+        </p>
+      </div>
+
+      <div v-else-if="authStore.registrationEnabled === false" slot="content" class="register-form">
+        <m3e-callout variant="secondary">
+          <m3e-icon slot="icon" name="info" />
+          <span slot="label">Registration is disabled</span>
+          New account registrations are currently disabled. Please sign in with an existing account.
+        </m3e-callout>
+
+        <m3e-button
+          class="submit-button"
+          type="button"
+          variant="filled"
+          @click="goToLogin"
+        >
+          Back to sign in
+        </m3e-button>
+      </div>
+
+      <form v-else ref="formRef" slot="content" class="register-form" @submit.prevent="handleSubmit">
+        <m3e-form-field class="register-form-field" hide-subscript="always" variant="outlined">
+          <label slot="label" for="register-username">Username</label>
+          <input
+            id="register-username"
+            v-model.trim="username"
+            autocomplete="username"
+            maxlength="255"
+            pattern=".*\S.*"
+            required
+            type="text"
+            @keydown.enter.prevent="submitForm"
+          >
+        </m3e-form-field>
+
+        <m3e-form-field class="register-form-field" hide-subscript="always" variant="outlined">
+          <label slot="label" for="register-email">Email</label>
+          <input
+            id="register-email"
+            v-model.trim="email"
+            autocomplete="email"
+            maxlength="254"
+            required
+            type="email"
+            @keydown.enter.prevent="submitForm"
+          >
+        </m3e-form-field>
+
+        <m3e-form-field class="register-form-field" variant="outlined">
+          <label slot="label" for="register-password">Password</label>
+          <input
+            id="register-password"
+            v-model="password"
+            autocomplete="new-password"
+            maxlength="128"
+            minlength="8"
+            required
+            :type="showPassword ? 'text' : 'password'"
+            @input="clearConfirmPasswordError"
+            @keydown.enter.prevent="submitForm"
+          >
+          <m3e-icon-button
+            slot="suffix"
+            :aria-label="showPassword ? 'Hide password' : 'Show password'"
+            type="button"
+            @click="showPassword = !showPassword"
+          >
+            <m3e-icon :name="showPassword ? 'visibility_off' : 'visibility'" />
+          </m3e-icon-button>
+          <span slot="hint">At least 8 characters</span>
+        </m3e-form-field>
+
+        <m3e-form-field
+          class="register-form-field"
+          :error="Boolean(confirmPasswordError)"
+          variant="outlined"
+        >
+          <label slot="label" for="register-confirm-password">Confirm password</label>
+          <input
+            id="register-confirm-password"
+            v-model="confirmPassword"
+            autocomplete="new-password"
+            maxlength="128"
+            required
+            :type="showConfirmPassword ? 'text' : 'password'"
+            @input="clearConfirmPasswordError"
+            @keydown.enter.prevent="submitForm"
+          >
+          <m3e-icon-button
+            slot="suffix"
+            :aria-label="showConfirmPassword ? 'Hide password' : 'Show password'"
+            type="button"
+            @click="showConfirmPassword = !showConfirmPassword"
+          >
+            <m3e-icon :name="showConfirmPassword ? 'visibility_off' : 'visibility'" />
+          </m3e-icon-button>
+          <span slot="error">{{ confirmPasswordError || 'Please confirm your password' }}</span>
+        </m3e-form-field>
+
+        <p v-if="errorMessage" class="error-banner" role="alert">
+          {{ errorMessage }}
+        </p>
+
+        <m3e-button
+          class="submit-button"
+          :disabled="submitting"
+          type="button"
+          variant="filled"
+          @click="submitForm"
+        >
+          {{ submitting ? 'Creating account…' : 'Create account' }}
+        </m3e-button>
+
+        <p class="auth-footer">
+          Already have an account?
+          <router-link class="auth-link" :to="loginLink">Sign in</router-link>
+        </p>
+      </form>
+    </m3e-card>
+  </main>
+</template>
+
+<script setup lang="ts">
+import type { RouteLocationRaw } from 'vue-router'
+import { M3eSnackbar } from '@m3e/web/snackbar'
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+
+const authStore = useAuthStore()
+const router = useRouter()
+const route = useRoute()
+
+const formRef = ref<HTMLFormElement | null>(null)
+const username = ref('')
+const email = ref('')
+const password = ref('')
+const confirmPassword = ref('')
+const showPassword = ref(false)
+const showConfirmPassword = ref(false)
+const confirmPasswordError = ref('')
+const submitting = ref(false)
+const errorMessage = ref('')
+const checkingConfig = ref(authStore.registrationEnabled === null)
+const configError = ref('')
+
+const loginLink = computed<RouteLocationRaw>(() => ({
+  name: 'login',
+  query: route.query.redirect ? { redirect: route.query.redirect } : undefined,
+}))
+
+onMounted(() => {
+  if (authStore.registrationEnabled === null) {
+    void checkRegistrationStatus()
+  }
+})
+
+async function checkRegistrationStatus(force = false): Promise<void> {
+  checkingConfig.value = true
+  configError.value = ''
+  try {
+    await authStore.loadAuthConfig(force)
+  } catch (err) {
+    configError.value = err instanceof Error ? err.message : 'Unable to check registration status'
+  } finally {
+    checkingConfig.value = false
+  }
+}
+
+async function goToLogin(): Promise<void> {
+  await router.push(loginLink.value)
+}
+
+function getSafeRedirectTarget(): string {
+  const redirect = route.query.redirect
+  if (typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//')) {
+    return redirect
+  }
+  return '/'
+}
+
+function clearConfirmPasswordError(): void {
+  if (confirmPasswordError.value) {
+    confirmPasswordError.value = ''
+  }
+}
+
+function submitForm(): void {
+  if (formRef.value && !formRef.value.reportValidity()) return
+  if (password.value !== confirmPassword.value) {
+    confirmPasswordError.value = 'Passwords do not match'
+    return
+  }
+  void handleSubmit()
+}
+
+async function handleSubmit(): Promise<void> {
+  if (submitting.value || password.value !== confirmPassword.value) return
+
+  errorMessage.value = ''
+  confirmPasswordError.value = ''
+  submitting.value = true
+  try {
+    const loggedIn = await authStore.register({
+      username: username.value,
+      email: email.value,
+      password: password.value,
+    })
+    if (loggedIn) {
+      await router.push(getSafeRedirectTarget())
+    } else {
+      M3eSnackbar.open('Account created. Please sign in.', { duration: 4000 })
+      await router.push(loginLink.value)
+    }
+  } catch (err) {
+    errorMessage.value = err instanceof Error ? err.message : 'Unable to create account'
+  } finally {
+    submitting.value = false
+  }
+}
+</script>
+
+<style scoped>
+.register-page {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.register-card {
+  width: 100%;
+  max-width: 24rem;
+}
+
+.register-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 1rem;
+}
+
+.subtitle {
+  margin: 0;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.register-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.state-center {
+  display: flex;
+  justify-content: center;
+  padding-block: 2rem;
+}
+
+.register-form-field {
+  width: 100%;
+}
+
+.error-banner {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-radius: var(--md-sys-shape-corner-small);
+  background-color: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+  font-size: var(--md-sys-typescale-body-medium-font-size);
+}
+
+.submit-button {
+  width: 100%;
+}
+
+.auth-footer {
+  margin: 0;
+  text-align: center;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-body-medium-font-size);
+}
+
+.auth-link {
+  color: var(--md-sys-color-primary);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.auth-link:hover {
+  text-decoration: underline;
+}
+</style>

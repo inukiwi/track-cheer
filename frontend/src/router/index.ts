@@ -1,0 +1,76 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+import HomeView from '@/views/HomeView.vue'
+import LoginView from '@/views/LoginView.vue'
+import RegisterView from '@/views/RegisterView.vue'
+
+export type LayoutName = 'main' | 'empty'
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    layout?: LayoutName
+    requiresAuth?: boolean
+    guestOnly?: boolean
+    fullWidth?: boolean
+    hasEndDrawer?: boolean
+  }
+}
+
+const router = createRouter({
+  history: createWebHistory(import.meta.env.BASE_URL),
+  routes: [
+    {
+      path: '/',
+      name: 'home',
+      component: HomeView,
+      meta: { layout: 'main', requiresAuth: true },
+    },
+    {
+      path: '/race/:uid',
+      name: 'race',
+      component: () => import('@/views/RaceView.vue'),
+      meta: {
+        layout: 'main',
+        requiresAuth: false,
+        fullWidth: true,
+        hasEndDrawer: true,
+      },
+    },
+    {
+      path: '/login',
+      name: 'login',
+      component: LoginView,
+      meta: { layout: 'empty', guestOnly: true },
+    },
+    {
+      path: '/register',
+      name: 'register',
+      component: RegisterView,
+      meta: { layout: 'empty', guestOnly: true },
+    },
+    {
+      path: '/:pathMatch(.*)*',
+      redirect: '/',
+    },
+  ],
+})
+
+router.beforeEach(async (to) => {
+  const authStore = useAuthStore()
+  if (!authStore.initialized) {
+    await authStore.initialize()
+  }
+
+  if (to.meta.requiresAuth && !authStore.isAuthenticated) {
+    return {
+      name: 'login',
+      query: to.fullPath !== '/' ? { redirect: to.fullPath } : undefined,
+    }
+  }
+
+  if (to.meta.guestOnly && authStore.isAuthenticated) {
+    return { name: 'home' }
+  }
+})
+
+export default router

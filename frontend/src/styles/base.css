@@ -1,0 +1,28 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: 'Roboto Variable', system-ui, sans-serif;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+m3e-heading,
+m3e-app-bar [slot="title"],
+m3e-dialog [slot="header"] {
+  font-family: 'Bebas Neue', 'Roboto Variable', system-ui, sans-serif;
+}

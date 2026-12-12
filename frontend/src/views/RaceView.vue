@@ -1,0 +1,556 @@
+<template>
+  <div v-if="loading" class="state-center">
+    <m3e-loading-indicator />
+  </div>
+
+  <div v-else-if="errorMessage || !race || !metrics" class="state-center">
+    <m3e-card class="error-card" variant="outlined">
+      <div slot="content" class="state-card">
+        <m3e-icon name="error_outline" />
+        <m3e-heading level="1" size="medium" variant="title">Unable to load race</m3e-heading>
+        <p class="state-message">{{ errorMessage || 'Race not found' }}</p>
+        <div class="state-actions">
+          <m3e-button variant="tonal" @click="reloadCurrentRace">Retry</m3e-button>
+          <m3e-button v-if="authStore.isAuthenticated" variant="text" @click="goHome">
+            Back to races
+          </m3e-button>
+        </div>
+      </div>
+    </m3e-card>
+  </div>
+
+  <section v-else class="race-view">
+    <header class="race-header">
+      <div class="race-title-group">
+        <m3e-icon-button
+          v-if="authStore.isAuthenticated"
+          aria-label="Back to races"
+          @click="goHome"
+        >
+          <m3e-icon name="arrow_back" />
+        </m3e-icon-button>
+        <m3e-heading level="1" size="small" variant="headline">{{ race.name }}</m3e-heading>
+        <m3e-chip variant="outlined">
+          <m3e-icon slot="icon" :name="statusIcon(race.status)" />
+          {{ formatStatus(race.status) }}
+        </m3e-chip>
+      </div>
+
+      <div v-if="metrics.progressPct !== null" class="race-header-actions">
+        <div class="race-progress">
+          <span class="race-progress-label">{{ metrics.progressPct }}%</span>
+          <m3e-linear-progress-indicator
+            class="race-progress-bar"
+            :value="metrics.progressPct"
+          />
+        </div>
+      </div>
+    </header>
+
+    <div class="kpi-grid">
+      <m3e-card variant="filled">
+        <div slot="content" class="kpi-card-content">
+          <div class="kpi-label">
+            <m3e-icon name="favorite" />
+            Heart Rate
+          </div>
+          <div class="kpi-value">
+            {{ metrics.currentHeartRate !== null ? `${metrics.currentHeartRate} bpm` : '—' }}
+          </div>
+          <div class="kpi-subtext">
+            {{ metrics.averageHeartRate !== null ? `Avg ${metrics.averageHeartRate} bpm` : 'No HR data yet' }}
+          </div>
+        </div>
+      </m3e-card>
+
+      <m3e-card variant="filled">
+        <div slot="content" class="kpi-card-content">
+          <div class="kpi-label">
+            <m3e-icon name="route" />
+            Distance Covered
+          </div>
+          <div class="kpi-value">{{ formatDistanceKm(metrics.distanceCoveredKm) }}</div>
+          <div class="kpi-subtext">
+            {{
+              metrics.plannedDistanceKm !== null
+                ? `of ${formatDistanceKm(metrics.plannedDistanceKm)}`
+                : 'GPS tracked'
+            }}
+          </div>
+        </div>
+      </m3e-card>
+
+      <m3e-card variant="filled">
+        <div slot="content" class="kpi-card-content">
+          <div class="kpi-label">
+            <m3e-icon name="speed" />
+            Current Pace
+          </div>
+          <div class="kpi-value">{{ formatPace(metrics.currentPaceSecPerKm) }}</div>
+          <div class="kpi-subtext">
+            {{
+              metrics.averagePaceSecPerKm !== null
+                ? `Avg ${formatPace(metrics.averagePaceSecPerKm)}`
+                : 'Waiting for movement'
+            }}
+          </div>
+        </div>
+      </m3e-card>
+
+      <m3e-card variant="filled">
+        <div slot="content" class="kpi-card-content">
+          <div class="kpi-label">
+            <m3e-icon :name="race.status === 'finished' ? 'flag' : 'timer'" />
+            {{ race.status === 'finished' ? 'Finish Time' : 'Projected Finish' }}
+          </div>
+          <div class="kpi-value">{{ formatDuration(metrics.projectedTotalMs) }}</div>
+          <div class="kpi-subtext">{{ projectedFinishSubtitle }}</div>
+        </div>
+      </m3e-card>
+    </div>
+
+    <m3e-card class="map-card" variant="outlined">
+      <RaceMap
+        :gps-points="gpsPoints"
+        :planned-route="race.route"
+        :status="race.status"
+      />
+    </m3e-card>
+
+    <RaceDetailsDrawer
+      :connection-state="connectionState"
+      :last-update-ms="lastUpdateMs"
+      :metrics="metrics"
+      :milestones="milestones"
+      :phone-battery-pct="phoneBatteryPct"
+      :race="race"
+      :wearable-battery-pct="wearableBatteryPct"
+    />
+
+    <Teleport defer to="#page-fab">
+      <m3e-fab
+        id="cheer-fab"
+        aria-label="Send a cheer"
+        variant="tertiary"
+        @click="openCheerDialog"
+      >
+        <m3e-icon name="campaign" />
+      </m3e-fab>
+      <m3e-tooltip v-if="isRaceFinished" for="cheer-fab" position="before">
+        This race has finished
+      </m3e-tooltip>
+    </Teleport>
+
+    <CheerDialog
+      ref="cheerDialogRef"
+      :race-name="race.name"
+      :race-uid="race.uid"
+    />
+  </section>
+</template>
+
+<script setup lang="ts">
+import type {
+  GpsPoint,
+  HeartRatePoint,
+  Race,
+  RaceStatus,
+  RaceViewerEvent,
+  ViewerConnectionState,
+} from '@/types/race'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import CheerDialog from '@/components/CheerDialog.vue'
+import RaceDetailsDrawer from '@/components/RaceDetailsDrawer.vue'
+import RaceMap from '@/components/RaceMap.vue'
+import { raceService } from '@/services/race'
+import { useAuthStore } from '@/stores/auth'
+import {
+  computeRaceMetrics,
+  computeRaceMilestones,
+  formatClockTime,
+  formatDistanceKm,
+  formatDuration,
+  formatPace,
+  toEpochMs,
+} from '@/utils/raceMetrics'
+
+const route = useRoute()
+const router = useRouter()
+const authStore = useAuthStore()
+
+const cheerDialogRef = ref<InstanceType<typeof CheerDialog> | null>(null)
+const isRaceFinished = computed(() => race.value?.status === 'finished')
+
+function openCheerDialog(): void {
+  if (!race.value || isRaceFinished.value) return
+  cheerDialogRef.value?.open()
+}
+
+const race = ref<Race | null>(null)
+const gpsPoints = shallowRef<GpsPoint[]>([])
+const hrPoints = shallowRef<HeartRatePoint[]>([])
+const lastUpdateMs = ref<number | null>(null)
+const wearableBatteryPct = ref<number | null>(null)
+const phoneBatteryPct = ref<number | null>(null)
+const connectionState = ref<ViewerConnectionState>('disconnected')
+const loading = ref(true)
+const errorMessage = ref('')
+
+let loadSequence = 0
+let viewerConnection: { close: () => void } | null = null
+
+const metrics = computed(() =>
+  race.value ? computeRaceMetrics(race.value, gpsPoints.value, hrPoints.value) : null,
+)
+
+const milestones = computed(() =>
+  race.value && metrics.value ? computeRaceMilestones(race.value, gpsPoints.value, metrics.value) : [],
+)
+
+const projectedFinishSubtitle = computed(() => {
+  if (!race.value || !metrics.value) return ''
+  if (race.value.status === 'finished') {
+    return metrics.value.projectedFinishAtMs !== null
+      ? `Finished at ${formatClockTime(metrics.value.projectedFinishAtMs)}`
+      : 'Completed'
+  }
+  if (metrics.value.projectedFinishAtMs !== null) {
+    return `ETA ${formatClockTime(metrics.value.projectedFinishAtMs)}`
+  }
+  if (metrics.value.plannedDistanceKm === null) {
+    return 'Needs GPX route'
+  }
+  return 'Waiting for pace'
+})
+
+function closeActiveConnection(): void {
+  viewerConnection?.close()
+  viewerConnection = null
+}
+
+function sortAndNormalizeTelemetry(
+  rawGps: GpsPoint[],
+  rawHr: HeartRatePoint[],
+): { gps: GpsPoint[]; hr: HeartRatePoint[] } {
+  const gps = [...rawGps].sort((a, b) => toEpochMs(a[0]) - toEpochMs(b[0]))
+  const hr = [...rawHr].sort((a, b) => toEpochMs(a[0]) - toEpochMs(b[0]))
+  return { gps, hr }
+}
+
+function resolveInitialLastUpdate(
+  raceData: Race,
+  gps: GpsPoint[],
+  hr: HeartRatePoint[],
+): number | null {
+  if (raceData.last_telemetry_at) {
+    const parsed = Date.parse(raceData.last_telemetry_at)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  const latestGps = gps.length > 0 ? toEpochMs(gps[gps.length - 1]![0]) : null
+  const latestHr = hr.length > 0 ? toEpochMs(hr[hr.length - 1]![0]) : null
+  if (latestGps !== null && latestHr !== null) return Math.max(latestGps, latestHr)
+  return latestGps ?? latestHr
+}
+
+function handleViewerEvent(event: RaceViewerEvent): void {
+  switch (event.type) {
+    case 'status':
+      if (race.value) {
+        race.value = { ...race.value, status: event.status }
+      }
+      break
+    case 'gps': {
+      const nextPoint: GpsPoint = [event.timestamp, event.lat, event.lon]
+      const current = gpsPoints.value
+      const last = current[current.length - 1]
+      if (last && last[0] === nextPoint[0] && last[1] === nextPoint[1] && last[2] === nextPoint[2]) {
+        return
+      }
+      gpsPoints.value = [...current, nextPoint]
+      lastUpdateMs.value = Date.now()
+      break
+    }
+    case 'hr': {
+      const nextHr: HeartRatePoint = [event.timestamp, event.bpm]
+      hrPoints.value = [...hrPoints.value, nextHr]
+      lastUpdateMs.value = Date.now()
+      break
+    }
+    case 'battery':
+      if (event.wearable_battery_pct !== null) {
+        wearableBatteryPct.value = event.wearable_battery_pct
+      }
+      if (event.phone_battery_pct !== null) {
+        phoneBatteryPct.value = event.phone_battery_pct
+      }
+      lastUpdateMs.value = event.timestamp !== null ? toEpochMs(event.timestamp) : Date.now()
+      break
+  }
+}
+
+async function resyncTelemetry(uid: string, seq: number): Promise<void> {
+  try {
+    const [raceData, telemetry] = await Promise.all([
+      raceService.getRace(uid),
+      raceService.getRaceTelemetry(uid),
+    ])
+    if (seq !== loadSequence) return
+
+    const { gps, hr } = sortAndNormalizeTelemetry(telemetry.gps_data, telemetry.hr_data)
+    race.value = raceData
+    gpsPoints.value = gps
+    hrPoints.value = hr
+    wearableBatteryPct.value =
+      telemetry.wearable_battery_pct ?? raceData.wearable_battery_pct ?? null
+    phoneBatteryPct.value = telemetry.phone_battery_pct ?? raceData.phone_battery_pct ?? null
+    lastUpdateMs.value = resolveInitialLastUpdate(raceData, gps, hr)
+  } catch {
+    // Keep existing buffered telemetry if background resync fails
+  }
+}
+
+async function loadRace(uid: string): Promise<void> {
+  const seq = ++loadSequence
+  closeActiveConnection()
+
+  loading.value = true
+  errorMessage.value = ''
+  race.value = null
+  gpsPoints.value = []
+  hrPoints.value = []
+  lastUpdateMs.value = null
+  wearableBatteryPct.value = null
+  phoneBatteryPct.value = null
+
+  try {
+    const [raceData, telemetry] = await Promise.all([
+      raceService.getRace(uid),
+      raceService.getRaceTelemetry(uid),
+    ])
+    if (seq !== loadSequence) return
+
+    const { gps, hr } = sortAndNormalizeTelemetry(telemetry.gps_data, telemetry.hr_data)
+    race.value = raceData
+    gpsPoints.value = gps
+    hrPoints.value = hr
+    wearableBatteryPct.value =
+      telemetry.wearable_battery_pct ?? raceData.wearable_battery_pct ?? null
+    phoneBatteryPct.value = telemetry.phone_battery_pct ?? raceData.phone_battery_pct ?? null
+    lastUpdateMs.value = resolveInitialLastUpdate(raceData, gps, hr)
+
+    viewerConnection = raceService.connectRaceViewer(uid, {
+      onEvent: handleViewerEvent,
+      onStateChange: (state) => {
+        if (seq === loadSequence) {
+          connectionState.value = state
+        }
+      },
+      onReconnect: () => {
+        if (seq === loadSequence) {
+          void resyncTelemetry(uid, seq)
+        }
+      },
+    })
+  } catch (err) {
+    if (seq !== loadSequence) return
+    errorMessage.value = err instanceof Error ? err.message : 'Unable to load race'
+  } finally {
+    if (seq === loadSequence) {
+      loading.value = false
+    }
+  }
+}
+
+watch(
+  () => route.params.uid,
+  (uidParam) => {
+    const uid = typeof uidParam === 'string' ? uidParam : ''
+    if (!uid) {
+      closeActiveConnection()
+      loading.value = false
+      errorMessage.value = 'Invalid race link'
+      return
+    }
+    void loadRace(uid)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  loadSequence += 1
+  closeActiveConnection()
+})
+
+function reloadCurrentRace(): void {
+  const uid = typeof route.params.uid === 'string' ? route.params.uid : ''
+  if (uid) {
+    void loadRace(uid)
+  }
+}
+
+function goHome(): void {
+  void router.push('/')
+}
+
+function statusIcon(status: RaceStatus): string {
+  switch (status) {
+    case 'active':
+      return 'directions_run'
+    case 'finished':
+      return 'flag'
+    case 'inactive':
+    default:
+      return 'schedule'
+  }
+}
+
+function formatStatus(status: RaceStatus): string {
+  switch (status) {
+    case 'active':
+      return 'Live'
+    case 'finished':
+      return 'Finished'
+    case 'inactive':
+    default:
+      return 'Upcoming'
+  }
+}
+</script>
+
+<style scoped>
+.state-center {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding-block: 3rem;
+}
+
+.error-card {
+  width: 100%;
+  max-width: 28rem;
+}
+
+.state-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.75rem;
+  padding-block: 1.5rem;
+}
+
+.state-message {
+  margin: 0;
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.state-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+
+.race-view {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  flex: 1;
+  min-height: 0;
+}
+
+.race-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.race-title-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+}
+
+.race-header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.race-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-width: 10rem;
+}
+
+.race-progress-label {
+  font-size: var(--md-sys-typescale-label-medium-font-size);
+  color: var(--md-sys-color-on-surface-variant);
+  font-weight: 500;
+}
+
+.race-progress-bar {
+  width: 8rem;
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.kpi-card-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.kpi-label {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-label-medium-font-size);
+}
+
+.kpi-value {
+  font-family: 'Bebas Neue', 'Roboto Variable', system-ui, sans-serif;
+  font-size: 1.75rem;
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+}
+
+.kpi-subtext {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-body-small-font-size);
+}
+
+.map-card {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-height: 22rem;
+}
+
+@media (max-width: 899.98px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767.98px) {
+  .race-header-actions {
+    display: none;
+  }
+
+  .map-card {
+    min-height: 18rem;
+  }
+}
+</style>

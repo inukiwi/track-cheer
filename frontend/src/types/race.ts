@@ -1,0 +1,83 @@
+export type RaceStatus = 'inactive' | 'active' | 'finished'
+
+export const MAX_RACE_NAME_LENGTH = 255
+
+export interface RaceCreatePayload {
+  name: string
+}
+
+export interface RaceUpdatePayload {
+  name?: string
+  status?: RaceStatus
+}
+
+export interface GpxRoutePreview {
+  pointCount: number
+  distanceKm: number | null
+}
+
+export interface RouteCoordinate {
+  latitude: number
+  longitude: number
+}
+
+export type GpsPoint = [timestamp: number, latitude: number, longitude: number]
+export type HeartRatePoint = [timestamp: number, bpm: number]
+
+export interface Race {
+  uid: string
+  name: string
+  status: RaceStatus
+  last_telemetry_at?: string | null
+  wearable_battery_pct?: number | null
+  phone_battery_pct?: number | null
+  user_uid?: string | null
+  route: RouteCoordinate[]
+}
+
+export interface RaceTelemetryPayload {
+  gps_data: GpsPoint[]
+  hr_data: HeartRatePoint[]
+  wearable_battery_pct?: number | null
+  phone_battery_pct?: number | null
+}
+
+export type RaceViewerEvent =
+  | { type: 'status'; status: RaceStatus }
+  | { type: 'gps'; timestamp: number; lat: number; lon: number }
+  | { type: 'hr'; timestamp: number; bpm: number }
+  | {
+      type: 'battery'
+      timestamp: number | null
+      wearable_battery_pct: number | null
+      phone_battery_pct: number | null
+    }
+
+export type ViewerConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
+
+export interface RaceMetrics {
+  currentHeartRate: number | null
+  averageHeartRate: number | null
+  distanceCoveredKm: number
+  plannedDistanceKm: number | null
+  progressPct: number | null
+  currentPaceSecPerKm: number | null
+  averagePaceSecPerKm: number | null
+  elapsedMs: number | null
+  projectedTotalMs: number | null
+  projectedFinishAtMs: number | null
+}
+
+export type RaceMilestoneKind = 'start' | 'split' | 'halfway' | 'finish'
+export type RaceMilestoneStatus = 'reached' | 'upcoming'
+
+export interface RaceMilestone {
+  id: string
+  label: string
+  distanceKm: number
+  kind: RaceMilestoneKind
+  status: RaceMilestoneStatus
+  elapsedMs: number | null
+  clockTimeMs: number | null
+  splitPaceSecPerKm: number | null
+}
