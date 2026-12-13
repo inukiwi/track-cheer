@@ -40,12 +40,14 @@ class RaceResponse(BaseModel):
     """Data returned in response to a race session request."""
 
     uid: uuid.UUID
+    slug: str
     name: str
     status: RaceStatus = RaceStatus.INACTIVE
     last_telemetry_at: datetime | None = None
     wearable_battery_pct: int | None = Field(default=None, ge=0, le=100)
     phone_battery_pct: int | None = Field(default=None, ge=0, le=100)
     user_uid: uuid.UUID | None = None
+    username: str | None = None
     route: list[RouteCoordinate] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)

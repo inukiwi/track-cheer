@@ -190,6 +190,7 @@ async def test_put_race_accepts_partial_update_and_delete_unlinks_audio(monkeypa
     race_meta = Race(uid=race_uid, user_uid=owner_uid, status=RaceStatus.INACTIVE.value)
     updated = Race(
         uid=race_uid,
+        slug="renamed",
         name="Renamed",
         status=RaceStatus.INACTIVE.value,
         user_uid=owner_uid,
@@ -259,6 +260,7 @@ async def test_delete_race_gpx_clears_route_for_owner_and_rejects_non_owner(monk
     race_meta = Race(uid=race_uid, user_uid=owner_uid, status=RaceStatus.INACTIVE.value)
     cleared = Race(
         uid=race_uid,
+        slug="city-run",
         name="City Run",
         status=RaceStatus.INACTIVE.value,
         user_uid=owner_uid,

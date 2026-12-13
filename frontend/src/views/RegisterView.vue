@@ -47,18 +47,27 @@
       </div>
 
       <form v-else ref="formRef" slot="content" class="register-form" @submit.prevent="handleSubmit">
-        <m3e-form-field class="register-form-field" hide-subscript="always" variant="outlined">
+        <m3e-form-field
+          class="register-form-field"
+          :error="Boolean(usernameError)"
+          variant="outlined"
+        >
           <label slot="label" for="register-username">Username</label>
           <input
             id="register-username"
             v-model.trim="username"
             autocomplete="username"
-            maxlength="255"
-            pattern=".*\S.*"
+            :maxlength="MAX_USERNAME_LENGTH"
+            :pattern="USERNAME_PATTERN"
             required
             type="text"
+            @input="clearUsernameError"
             @keydown.enter.prevent="submitForm"
           >
+          <span slot="hint">Letters, numbers, hyphens, and underscores · used in your race links</span>
+          <span slot="error">
+            {{ usernameError || 'Use only letters, numbers, hyphens, and underscores' }}
+          </span>
         </m3e-form-field>
 
         <m3e-form-field class="register-form-field" variant="outlined">
@@ -187,6 +196,12 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { MAX_DISPLAY_NAME_LENGTH } from '@/types/auth'
+import {
+  MAX_USERNAME_LENGTH,
+  normalizeUsername,
+  USERNAME_PATTERN,
+  validateUsername,
+} from '@/utils/user'
 
 const authStore = useAuthStore()
 const router = useRouter()
@@ -195,6 +210,7 @@ const route = useRoute()
 const formRef = ref<HTMLFormElement | null>(null)
 const displayNameTooltipRef = ref<M3eTooltipElement | null>(null)
 const username = ref('')
+const usernameError = ref('')
 const displayName = ref('')
 const email = ref('')
 const password = ref('')
@@ -252,6 +268,12 @@ function toggleDisplayNameTooltip(): void {
   }
 }
 
+function clearUsernameError(): void {
+  if (usernameError.value) {
+    usernameError.value = ''
+  }
+}
+
 function clearConfirmPasswordError(): void {
   if (confirmPasswordError.value) {
     confirmPasswordError.value = ''
@@ -259,7 +281,12 @@ function clearConfirmPasswordError(): void {
 }
 
 function submitForm(): void {
+  const nextUsernameError = validateUsername(username.value)
+  if (nextUsernameError) {
+    usernameError.value = nextUsernameError
+  }
   if (formRef.value && !formRef.value.reportValidity()) return
+  if (nextUsernameError) return
   if (password.value !== confirmPassword.value) {
     confirmPasswordError.value = 'Passwords do not match'
     return
@@ -269,13 +296,19 @@ function submitForm(): void {
 
 async function handleSubmit(): Promise<void> {
   if (submitting.value || password.value !== confirmPassword.value) return
+  const nextUsernameError = validateUsername(username.value)
+  if (nextUsernameError) {
+    usernameError.value = nextUsernameError
+    return
+  }
 
   errorMessage.value = ''
+  usernameError.value = ''
   confirmPasswordError.value = ''
   submitting.value = true
   try {
     const loggedIn = await authStore.register({
-      username: username.value,
+      username: normalizeUsername(username.value),
       display_name: displayName.value || null,
       email: email.value,
       password: password.value,

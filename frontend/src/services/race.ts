@@ -80,6 +80,15 @@ export const raceService = {
     return handleResponse<Race>(response)
   },
 
+  async getRaceByUsernameAndSlug(username: string, slug: string): Promise<Race> {
+    const normalizedUsername = username.trim().toLowerCase()
+    const normalizedSlug = slug.trim().toLowerCase()
+    const response = await fetch(
+      `/api/user/${encodeURIComponent(normalizedUsername)}/race/${encodeURIComponent(normalizedSlug)}`,
+    )
+    return handleResponse<Race>(response)
+  },
+
   async getRaceTelemetry(raceUid: string): Promise<RaceTelemetryPayload> {
     const response = await fetch(`${BASE_URL}/${encodeURIComponent(raceUid)}/live`)
     return handleResponse<RaceTelemetryPayload>(response)

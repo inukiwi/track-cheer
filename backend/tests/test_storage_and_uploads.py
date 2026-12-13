@@ -205,6 +205,7 @@ async def test_gpx_upload_validation_and_xxe_rejection(monkeypatch):
 
     updated_race = Race(
         uid=race_uid,
+        slug="city-10k",
         name="City 10K",
         status=RaceStatus.INACTIVE.value,
         user_uid=owner_uid,

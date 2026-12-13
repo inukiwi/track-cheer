@@ -2,11 +2,15 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.lib.validators import NonBlankStr, NormalizedEmail, OptionalDisplayName
+from app.lib.validators import (
+    NormalizedEmail,
+    NormalizedUsername,
+    OptionalDisplayName,
+)
 
 
 class UserCreate(BaseModel):
-    username: NonBlankStr = Field(min_length=1, max_length=255)
+    username: NormalizedUsername
     display_name: OptionalDisplayName = None
     email: NormalizedEmail
     password: str = Field(min_length=8, max_length=128)

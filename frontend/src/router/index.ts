@@ -26,8 +26,19 @@ const router = createRouter({
       meta: { layout: 'main', requiresAuth: true },
     },
     {
-      path: '/race/:uid',
+      path: '/user/:username/race/:slug',
       name: 'race',
+      component: () => import('@/views/RaceView.vue'),
+      meta: {
+        layout: 'main',
+        requiresAuth: false,
+        fullWidth: true,
+        hasEndDrawer: true,
+      },
+    },
+    {
+      path: '/race/:uid',
+      name: 'race-by-uid',
       component: () => import('@/views/RaceView.vue'),
       meta: {
         layout: 'main',

@@ -5,11 +5,13 @@ from pydantic import AfterValidator
 
 MAX_DISPLAY_NAME_LENGTH = 24
 MAX_SENDER_NAME_LENGTH = 24
+MAX_USERNAME_LENGTH = 64
 DEFAULT_SENDER_NAME = "Supporter"
 
 _EMAIL_REGEX = re.compile(
     r"^[^@\s<>()\[\],;:\\\"]+@[^@\s<>()\[\],;:\\\"]+\.[^@\s<>()\[\],;:\\\"]+$"
 )
+_USERNAME_REGEX = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
 def normalize_email(value: str) -> str:
@@ -57,7 +59,23 @@ def normalize_optional_display_name(value: str | None) -> str | None:
     return stripped
 
 
+def normalize_username(value: str) -> str:
+    """Trim whitespace (preserving case) and validate URL-safe username characters."""
+    normalized = value.strip()
+    if (
+        not normalized
+        or len(normalized) > MAX_USERNAME_LENGTH
+        or not _USERNAME_REGEX.match(normalized)
+    ):
+        raise ValueError(
+            "Username may only contain letters, numbers, hyphens, and underscores "
+            f"(max {MAX_USERNAME_LENGTH} characters)"
+        )
+    return normalized
+
+
 NormalizedEmail = Annotated[str, AfterValidator(normalize_email)]
 NonBlankStr = Annotated[str, AfterValidator(require_non_blank)]
 SenderName = Annotated[str, AfterValidator(normalize_sender_name)]
 OptionalDisplayName = Annotated[str | None, AfterValidator(normalize_optional_display_name)]
+NormalizedUsername = Annotated[str, AfterValidator(normalize_username)]

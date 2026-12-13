@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 import jwt
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
@@ -68,7 +69,7 @@ async def test_register_success_and_normalization(monkeypatch):
         resp = await client.post(
             "/api/auth/register",
             json={
-                "username": "  Runner One ",
+                "username": "  Runner_One-1 ",
                 "display_name": "  Jane Runner  ",
                 "email": "  Runner@Example.COM ",
                 "password": "StrongPassword123",
@@ -76,33 +77,36 @@ async def test_register_success_and_normalization(monkeypatch):
         )
         assert resp.status_code == 201
         assert captured["email"] == "runner@example.com"
-        assert captured["username"] == "Runner One"
+        assert captured["username"] == "Runner_One-1"
         assert captured["display_name"] == "Jane Runner"
+        assert resp.json()["username"] == "Runner_One-1"
         assert resp.json()["email"] == "runner@example.com"
         assert resp.json()["display_name"] == "Jane Runner"
 
         omitted_resp = await client.post(
             "/api/auth/register",
             json={
-                "username": "Runner Two",
+                "username": "Runner-Two",
                 "email": "runner2@example.com",
                 "password": "StrongPassword123",
             },
         )
         assert omitted_resp.status_code == 201
+        assert captured["username"] == "Runner-Two"
         assert captured["display_name"] is None
         assert omitted_resp.json()["display_name"] is None
 
         blank_resp = await client.post(
             "/api/auth/register",
             json={
-                "username": "Runner Three",
+                "username": "Runner_Three",
                 "display_name": "   ",
                 "email": "runner3@example.com",
                 "password": "StrongPassword123",
             },
         )
         assert blank_resp.status_code == 201
+        assert captured["username"] == "Runner_Three"
         assert captured["display_name"] is None
         assert blank_resp.json()["display_name"] is None
 
@@ -140,6 +144,27 @@ async def test_register_duplicate_email_returns_409(monkeypatch):
             },
         )
     assert resp.status_code == 409
+    assert resp.json()["code"] == "EMAIL_ALREADY_EXISTS"
+
+
+async def test_register_duplicate_username_returns_409(monkeypatch):
+    async def fake_create_user(db, user_data):
+        raise crud_user.DuplicateUsernameError("exists")
+
+    app.dependency_overrides[get_db_session] = lambda: AsyncMock()
+    monkeypatch.setattr(crud_user, "create_user", fake_create_user)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            "/api/auth/register",
+            json={
+                "username": "Runner",
+                "email": "runner@example.com",
+                "password": "StrongPassword123",
+            },
+        )
+    assert resp.status_code == 409
+    assert resp.json()["code"] == "USERNAME_ALREADY_EXISTS"
 
 
 async def test_register_rejects_invalid_inputs():
@@ -166,11 +191,90 @@ async def test_register_rejects_invalid_inputs():
                 "password": "StrongPassword123",
             },
         )
+        invalid_usernames = []
+        for bad_username in ("Runner One", "runner.one", "runner/one", "runner@1", "   ", "a" * 65):
+            invalid_usernames.append(
+                await client.post(
+                    "/api/auth/register",
+                    json={
+                        "username": bad_username,
+                        "email": "runner@example.com",
+                        "password": "StrongPassword123",
+                    },
+                )
+            )
 
     assert bad_email.status_code == 422
     assert short_pw.status_code == 422
     assert long_pw.status_code == 422
     assert long_display_name.status_code == 422
+    assert all(r.status_code == 422 for r in invalid_usernames)
+
+
+async def test_crud_create_user_maps_username_and_email_integrity_errors(monkeypatch):
+    class _ConstraintOrig(Exception):
+        def __init__(self, constraint_name: str, msg: str):
+            super().__init__(msg)
+            self.constraint_name = constraint_name
+
+    fake_db = AsyncMock()
+    fake_db.add = lambda obj: None
+    fake_db.rollback = AsyncMock()
+    monkeypatch.setattr(crud_user, "hash_password_async", AsyncMock(return_value="hashed-pw"))
+
+    fake_db.commit = AsyncMock(
+        side_effect=IntegrityError(
+            "stmt",
+            {},
+            _ConstraintOrig("ix_users_username_lower", "duplicate key value"),
+        )
+    )
+    try:
+        await crud_user.create_user(
+            fake_db,
+            UserCreate(
+                username="Runner",
+                email="runner@example.com",
+                password="StrongPassword123",
+            ),
+        )
+        raise AssertionError("Expected DuplicateUsernameError")
+    except crud_user.DuplicateUsernameError:
+        assert fake_db.rollback.await_count == 1
+
+    fake_db.commit = AsyncMock(
+        side_effect=IntegrityError(
+            "stmt",
+            {},
+            _ConstraintOrig("ix_users_email", "duplicate key value"),
+        )
+    )
+    try:
+        await crud_user.create_user(
+            fake_db,
+            UserCreate(
+                username="Runner",
+                email="runner@example.com",
+                password="StrongPassword123",
+            ),
+        )
+        raise AssertionError("Expected DuplicateEmailError")
+    except crud_user.DuplicateEmailError:
+        assert fake_db.rollback.await_count == 2
+
+
+async def test_get_user_by_username_queries_lowercase():
+    captured = {}
+
+    async def fake_execute(stmt):
+        captured["sql"] = str(stmt.compile(dialect=postgresql.dialect()))
+        return _ScalarResult(None)
+
+    fake_db = AsyncMock()
+    fake_db.execute = fake_execute
+
+    assert await crud_user.get_user_by_username(fake_db, "  Trail_Runner  ") is None
+    assert "lower(users.username)" in captured["sql"].lower()
 
 
 async def test_login_rejects_inactive_user_and_equalizes_missing_user_timing(monkeypatch):

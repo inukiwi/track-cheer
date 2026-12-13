@@ -33,6 +33,12 @@ async def register_user(user: UserCreate, db: AsyncSessionDependency):
         )
     try:
         return await crud_user.create_user(db=db, user_data=user)
+    except crud_user.DuplicateUsernameError as exc:
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this username already exists",
+            code="USERNAME_ALREADY_EXISTS",
+        ) from exc
     except crud_user.DuplicateEmailError as exc:
         raise AppError(
             status_code=status.HTTP_409_CONFLICT,

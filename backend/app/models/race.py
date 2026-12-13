@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, text
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, inspect, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -25,6 +25,7 @@ class Race(Base):
 
     __tablename__ = "races"
     __table_args__ = (
+        UniqueConstraint("user_uid", "slug", name="uq_races_user_uid_slug"),
         Index(
             "ix_races_active_last_telemetry",
             "last_telemetry_at",
@@ -38,6 +39,9 @@ class Race(Base):
         default=uuid.uuid4,
     )
     """Unique identifier for the race session."""
+
+    slug: Mapped[str] = mapped_column(String(255), nullable=False)
+    """URL-safe slug for the race session, unique per owning user."""
 
     name: Mapped[str] = mapped_column(String(255), default="Untitled Race", nullable=False)
     """Name or title of the race session."""
@@ -80,3 +84,10 @@ class Race(Base):
     )
     user: Mapped["User | None"] = relationship(back_populates="races")
     cheers: Mapped[list["CheerMessage"]] = relationship(passive_deletes=True)
+
+    @property
+    def username(self) -> str | None:
+        """Return the owning user's username if the user relationship is loaded."""
+        if "user" in inspect(self).unloaded:
+            return None
+        return self.user.username if self.user is not None else None

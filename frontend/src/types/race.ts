@@ -26,12 +26,14 @@ export type HeartRatePoint = [timestamp: number, bpm: number]
 
 export interface Race {
   uid: string
+  slug: string
   name: string
   status: RaceStatus
   last_telemetry_at?: string | null
   wearable_battery_pct?: number | null
   phone_battery_pct?: number | null
   user_uid?: string | null
+  username?: string | null
   route: RouteCoordinate[]
 }
 

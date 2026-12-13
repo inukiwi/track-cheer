@@ -31,7 +31,7 @@
       <m3e-action-list class="race-list">
         <template v-for="(race, index) in races" :key="race.uid">
           <div class="race-row">
-            <m3e-list-action class="race-row-action" @click="openRace(race.uid)">
+            <m3e-list-action class="race-row-action" @click="openRace(race)">
               <m3e-icon slot="leading" :name="statusIcon(race.status)" />
               {{ race.name }}
               <span v-if="formatRaceMeta(race)" slot="supporting-text">
@@ -90,8 +90,11 @@ import { useRouter } from 'vue-router'
 import DeleteRaceDialog from '@/components/DeleteRaceDialog.vue'
 import RaceFormDialog from '@/components/RaceFormDialog.vue'
 import { raceService } from '@/services/race'
+import { useAuthStore } from '@/stores/auth'
+import { getRaceRoute } from '@/utils/race'
 
 const router = useRouter()
+const authStore = useAuthStore()
 const races = ref<Race[]>([])
 const loading = ref(true)
 const errorMessage = ref('')
@@ -129,7 +132,7 @@ function handleRaceSaved(savedRace: Race, mode: 'create' | 'edit'): void {
   if (mode === 'create') {
     M3eSnackbar.open('Race created', 'Open', {
       duration: 4000,
-      actionCallback: () => openRace(savedRace.uid),
+      actionCallback: () => openRace(savedRace),
     })
   } else {
     M3eSnackbar.open('Race updated', { duration: 3500 })
@@ -140,8 +143,8 @@ function handleRaceDeleted(raceUid: string): void {
   races.value = races.value.filter((item) => item.uid !== raceUid)
 }
 
-function openRace(uid: string): void {
-  void router.push({ name: 'race', params: { uid } })
+function openRace(race: Race): void {
+  void router.push(getRaceRoute(race, authStore.user?.username))
 }
 
 async function loadRaces(): Promise<void> {

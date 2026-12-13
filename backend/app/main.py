@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api import auth, cheer, race, websockets
+from app.api import auth, cheer, race, user, websockets
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, dispose_engine
 from app.core.errors import AppError
@@ -126,6 +126,7 @@ async def readiness_check():
 
 
 app.include_router(auth.router, prefix="/api")
+app.include_router(user.router, prefix="/api")
 app.include_router(race.router, prefix="/api")
 app.include_router(cheer.router, prefix="/api")
 app.include_router(websockets.router)

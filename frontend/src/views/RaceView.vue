@@ -197,8 +197,26 @@ const connectionState = ref<ViewerConnectionState>('disconnected')
 const loading = ref(true)
 const errorMessage = ref('')
 
+type RaceRouteTarget =
+  | { kind: 'slug'; username: string; slug: string }
+  | { kind: 'uid'; uid: string }
+
 let loadSequence = 0
 let viewerConnection: { close: () => void } | null = null
+let prefetchedRace: Race | null = null
+
+const currentRouteTarget = computed<RaceRouteTarget | null>(() => {
+  if (route.name === 'race') {
+    const username = typeof route.params.username === 'string' ? route.params.username : ''
+    const slug = typeof route.params.slug === 'string' ? route.params.slug : ''
+    return { kind: 'slug', username, slug }
+  }
+  if (route.name === 'race-by-uid') {
+    const uid = typeof route.params.uid === 'string' ? route.params.uid : ''
+    return { kind: 'uid', uid }
+  }
+  return null
+})
 
 const metrics = computed(() =>
   race.value ? computeRaceMetrics(race.value, gpsPoints.value, hrPoints.value) : null,
@@ -310,7 +328,7 @@ async function resyncTelemetry(uid: string, seq: number): Promise<void> {
   }
 }
 
-async function loadRace(uid: string): Promise<void> {
+async function loadRace(target: RaceRouteTarget): Promise<void> {
   const seq = ++loadSequence
   closeActiveConnection()
 
@@ -323,11 +341,67 @@ async function loadRace(uid: string): Promise<void> {
   wearableBatteryPct.value = null
   phoneBatteryPct.value = null
 
+  let redirecting = false
+
   try {
-    const [raceData, telemetry] = await Promise.all([
-      raceService.getRace(uid),
-      raceService.getRaceTelemetry(uid),
-    ])
+    let raceData: Race
+    if (target.kind === 'uid') {
+      if (!target.uid) {
+        errorMessage.value = 'Invalid race link'
+        return
+      }
+      raceData = await raceService.getRace(target.uid)
+      if (seq !== loadSequence) return
+
+      if (raceData.username && raceData.slug) {
+        prefetchedRace = raceData
+        redirecting = true
+        await router.replace({
+          name: 'race',
+          params: {
+            username: raceData.username.toLowerCase(),
+            slug: raceData.slug.toLowerCase(),
+          },
+          query: route.query,
+          hash: route.hash,
+        })
+        return
+      }
+    } else {
+      if (!target.username || !target.slug) {
+        errorMessage.value = 'Invalid race link'
+        return
+      }
+      if (
+        prefetchedRace &&
+        prefetchedRace.username?.toLowerCase() === target.username.trim().toLowerCase() &&
+        prefetchedRace.slug.toLowerCase() === target.slug.trim().toLowerCase()
+      ) {
+        raceData = prefetchedRace
+        prefetchedRace = null
+      } else {
+        raceData = await raceService.getRaceByUsernameAndSlug(target.username, target.slug)
+      }
+      if (seq !== loadSequence) return
+
+      if (raceData.username && raceData.slug) {
+        const canonicalUsername = raceData.username.toLowerCase()
+        const canonicalSlug = raceData.slug.toLowerCase()
+        if (target.username !== canonicalUsername || target.slug !== canonicalSlug) {
+          prefetchedRace = raceData
+          redirecting = true
+          await router.replace({
+            name: 'race',
+            params: { username: canonicalUsername, slug: canonicalSlug },
+            query: route.query,
+            hash: route.hash,
+          })
+          return
+        }
+      }
+    }
+
+    const telemetry = await raceService.getRaceTelemetry(raceData.uid)
     if (seq !== loadSequence) return
 
     const { gps, hr } = sortAndNormalizeTelemetry(telemetry.gps_data, telemetry.hr_data)
@@ -339,7 +413,8 @@ async function loadRace(uid: string): Promise<void> {
     phoneBatteryPct.value = telemetry.phone_battery_pct ?? raceData.phone_battery_pct ?? null
     lastUpdateMs.value = resolveInitialLastUpdate(raceData, gps, hr)
 
-    viewerConnection = raceService.connectRaceViewer(uid, {
+    const raceUid = raceData.uid
+    viewerConnection = raceService.connectRaceViewer(raceUid, {
       onEvent: handleViewerEvent,
       onStateChange: (state) => {
         if (seq === loadSequence) {
@@ -348,44 +423,53 @@ async function loadRace(uid: string): Promise<void> {
       },
       onReconnect: () => {
         if (seq === loadSequence) {
-          void resyncTelemetry(uid, seq)
+          void resyncTelemetry(raceUid, seq)
         }
       },
     })
   } catch (err) {
     if (seq !== loadSequence) return
+    prefetchedRace = null
     errorMessage.value = err instanceof Error ? err.message : 'Unable to load race'
   } finally {
-    if (seq === loadSequence) {
+    if (seq === loadSequence && !redirecting) {
       loading.value = false
     }
   }
 }
 
 watch(
-  () => route.params.uid,
-  (uidParam) => {
-    const uid = typeof uidParam === 'string' ? uidParam : ''
-    if (!uid) {
+  () => {
+    const target = currentRouteTarget.value
+    if (!target) return ''
+    return target.kind === 'slug'
+      ? `slug:${target.username}:${target.slug}`
+      : `uid:${target.uid}`
+  },
+  () => {
+    const target = currentRouteTarget.value
+    if (!target) {
       closeActiveConnection()
       loading.value = false
       errorMessage.value = 'Invalid race link'
       return
     }
-    void loadRace(uid)
+    void loadRace(target)
   },
   { immediate: true },
 )
 
 onBeforeUnmount(() => {
   loadSequence += 1
+  prefetchedRace = null
   closeActiveConnection()
 })
 
 function reloadCurrentRace(): void {
-  const uid = typeof route.params.uid === 'string' ? route.params.uid : ''
-  if (uid) {
-    void loadRace(uid)
+  const target = currentRouteTarget.value
+  if (target) {
+    prefetchedRace = null
+    void loadRace(target)
   }
 }
 

@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,6 +11,18 @@ from app.schemas.user import UserCreate, UserUpdate
 
 class DuplicateEmailError(Exception):
     """Raised when attempting to register an email address that already exists."""
+
+
+class DuplicateUsernameError(Exception):
+    """Raised when attempting to register a username that already exists."""
+
+
+def _is_username_integrity_error(exc: IntegrityError) -> bool:
+    constraint_name = getattr(exc.orig, "constraint_name", None)
+    if constraint_name == "ix_users_username_lower":
+        return True
+    message = str(exc.orig).lower()
+    return "ix_users_username_lower" in message or "username" in message
 
 
 async def create_user(db: AsyncSession, user_data: UserCreate) -> User:
@@ -27,6 +39,8 @@ async def create_user(db: AsyncSession, user_data: UserCreate) -> User:
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
+        if _is_username_integrity_error(exc):
+            raise DuplicateUsernameError("An account with this username already exists") from exc
         raise DuplicateEmailError("An account with this email already exists") from exc
     await db.refresh(db_user)
     return db_user
@@ -62,6 +76,13 @@ async def get_user_by_email(db: AsyncSession, email: str) -> User | None:
     """Retrieve a user from the database by normalized email."""
     normalized = email.strip().lower()
     result = await db.execute(select(User).where(User.email == normalized))
+    return result.scalars().first()
+
+
+async def get_user_by_username(db: AsyncSession, username: str) -> User | None:
+    """Retrieve a user from the database by case-insensitive username."""
+    normalized = username.strip().lower()
+    result = await db.execute(select(User).where(func.lower(User.username) == normalized))
     return result.scalars().first()
 
 
