@@ -1,13 +1,21 @@
 import math
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from app.core.config import settings
 from app.lib.validators import NonBlankStr
 from app.models.race import RaceStatus
 from app.schemas.cheer import CheerResponse
+
+
+def _to_utc(value: datetime) -> datetime:
+    return value.astimezone(UTC)
+
+
+UtcDatetime = Annotated[AwareDatetime, AfterValidator(_to_utc)]
 
 
 class RouteCoordinate(BaseModel):
@@ -21,6 +29,7 @@ class RaceCreate(BaseModel):
     """Data required to create a new race session."""
 
     name: NonBlankStr = Field(default="Untitled Race", min_length=1, max_length=255)
+    scheduled_start_at: UtcDatetime | None = None
 
 
 class RaceStatusUpdate(BaseModel):
@@ -34,6 +43,7 @@ class RaceUpdate(BaseModel):
 
     name: NonBlankStr | None = Field(default=None, min_length=1, max_length=255)
     status: RaceStatus | None = None
+    scheduled_start_at: UtcDatetime | None = None
 
 
 class RaceResponse(BaseModel):
@@ -43,6 +53,7 @@ class RaceResponse(BaseModel):
     slug: str
     name: str
     status: RaceStatus = RaceStatus.INACTIVE
+    scheduled_start_at: datetime | None = None
     last_telemetry_at: datetime | None = None
     wearable_battery_pct: int | None = Field(default=None, ge=0, le=100)
     phone_battery_pct: int | None = Field(default=None, ge=0, le=100)

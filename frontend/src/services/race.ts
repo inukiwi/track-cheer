@@ -95,10 +95,14 @@ export const raceService = {
   },
 
   async createRace(payload: RaceCreatePayload): Promise<Race> {
+    const body: RaceCreatePayload = { name: payload.name.trim() }
+    if (payload.scheduled_start_at !== undefined) {
+      body.scheduled_start_at = payload.scheduled_start_at
+    }
     return authFetch<Race>(`${BASE_URL}/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: payload.name.trim() }),
+      body: JSON.stringify(body),
     })
   },
 
@@ -109,6 +113,9 @@ export const raceService = {
     }
     if (payload.status !== undefined) {
       body.status = payload.status
+    }
+    if (payload.scheduled_start_at !== undefined) {
+      body.scheduled_start_at = payload.scheduled_start_at
     }
     return authFetch<Race>(`${BASE_URL}/${encodeURIComponent(raceUid)}`, {
       method: 'PUT',

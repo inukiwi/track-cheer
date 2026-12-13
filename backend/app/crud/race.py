@@ -72,6 +72,7 @@ async def create_race(
             slug=slug,
             user_uid=user_uid,
             status=RaceStatus.INACTIVE.value,
+            scheduled_start_at=race_data.scheduled_start_at,
         )
         db.add(db_race)
         try:
@@ -182,6 +183,8 @@ async def update_race(
         values["status"] = status_val
         if status_val == RaceStatus.ACTIVE.value:
             values["last_telemetry_at"] = datetime.now(UTC)
+    if "scheduled_start_at" in race_data.model_fields_set:
+        values["scheduled_start_at"] = race_data.scheduled_start_at
 
     if not values:
         return await get_race(db, race_uid)

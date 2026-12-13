@@ -34,6 +34,10 @@
           <m3e-icon slot="icon" :name="statusIcon(race.status)" />
           {{ formatStatus(race.status) }}
         </m3e-chip>
+        <m3e-chip v-if="scheduledStartLabel" variant="outlined">
+          <m3e-icon slot="icon" name="event" />
+          {{ scheduledStartLabel }}
+        </m3e-chip>
       </div>
 
       <div v-if="metrics.progressPct !== null" class="race-header-actions">
@@ -165,6 +169,7 @@ import RaceDetailsDrawer from '@/components/RaceDetailsDrawer.vue'
 import RaceMap from '@/components/RaceMap.vue'
 import { raceService } from '@/services/race'
 import { useAuthStore } from '@/stores/auth'
+import { formatScheduledStart } from '@/utils/race'
 import {
   computeRaceMetrics,
   computeRaceMilestones,
@@ -181,6 +186,7 @@ const authStore = useAuthStore()
 
 const cheerDialogRef = ref<InstanceType<typeof CheerDialog> | null>(null)
 const isRaceFinished = computed(() => race.value?.status === 'finished')
+const scheduledStartLabel = computed(() => formatScheduledStart(race.value?.scheduled_start_at))
 
 function openCheerDialog(): void {
   if (!race.value || isRaceFinished.value) return

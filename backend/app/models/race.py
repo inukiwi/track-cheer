@@ -54,6 +54,13 @@ class Race(Base):
     )
     """Current status of the race session (inactive, active, finished)."""
 
+    scheduled_start_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        default=None,
+    )
+    """Optional scheduled start timestamp for the race session (UTC)."""
+
     last_telemetry_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,

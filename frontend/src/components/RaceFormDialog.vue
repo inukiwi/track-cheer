@@ -28,7 +28,7 @@
           <span slot="edit-icon" class="step-badge-icon"><m3e-icon name="edit" optical-size="20" /></span>
           <span slot="done-icon" class="step-badge-icon"><m3e-icon name="check" optical-size="20" /></span>
           <span slot="error-icon" class="step-badge-icon"><m3e-icon name="warning" optical-size="20" /></span>
-          <span v-if="nameError" slot="error">{{ nameError }}</span>
+          <span v-if="detailsStepError" slot="error">{{ detailsStepError }}</span>
         </m3e-step>
         <m3e-step editable for="race-step-route" optional>
           Route
@@ -63,6 +63,104 @@
               <span slot="hint">{{ trimmedName.length }} / {{ MAX_RACE_NAME_LENGTH }}</span>
               <span slot="error">{{ nameError || 'Please enter a race name' }}</span>
             </m3e-form-field>
+
+            <div class="schedule-section">
+              <div class="schedule-fields">
+                <m3e-form-field
+                  ref="startDateFieldRef"
+                  class="full-width"
+                  :error="Boolean(startDateError)"
+                  variant="outlined"
+                >
+                  <label slot="label" for="race-start-date-input">Start date (optional)</label>
+                  <input
+                    id="race-start-date-input"
+                    autocomplete="off"
+                    class="picker-input"
+                    :disabled="submitting"
+                    readonly
+                    type="text"
+                    :value="formattedStartDate"
+                    @click="toggleStartDatePicker"
+                    @keydown.enter.prevent="toggleStartDatePicker"
+                    @keydown.space.prevent="toggleStartDatePicker"
+                  >
+                  <m3e-icon-button
+                    slot="suffix"
+                    aria-haspopup="dialog"
+                    aria-label="Open calendar"
+                    :disabled="submitting"
+                    type="button"
+                    @click="toggleStartDatePicker"
+                  >
+                    <m3e-icon name="calendar_today" />
+                  </m3e-icon-button>
+                  <span v-if="startDateError" slot="error">{{ startDateError }}</span>
+                </m3e-form-field>
+                <m3e-datepicker
+                  id="race-start-datepicker"
+                  ref="startDatepickerRef"
+                  clearable
+                  variant="auto"
+                  @change="handleStartDatePickerChange"
+                />
+
+                <m3e-form-field
+                  ref="startTimeFieldRef"
+                  class="full-width"
+                  :error="Boolean(startTimeError)"
+                  variant="outlined"
+                >
+                  <label slot="label" for="race-start-time-input">Start time (optional)</label>
+                  <input
+                    id="race-start-time-input"
+                    autocomplete="off"
+                    class="picker-input"
+                    :disabled="submitting"
+                    readonly
+                    type="text"
+                    :value="formattedStartTime"
+                    @click="toggleStartTimePicker"
+                    @keydown.enter.prevent="toggleStartTimePicker"
+                    @keydown.space.prevent="toggleStartTimePicker"
+                  >
+                  <m3e-icon-button
+                    slot="suffix"
+                    aria-haspopup="dialog"
+                    aria-label="Open time picker"
+                    :disabled="submitting"
+                    type="button"
+                    @click="toggleStartTimePicker"
+                  >
+                    <m3e-icon name="schedule" />
+                  </m3e-icon-button>
+                  <span v-if="startTimeError" slot="error">{{ startTimeError }}</span>
+                </m3e-form-field>
+                <m3e-timepicker
+                  id="race-start-timepicker"
+                  ref="startTimepickerRef"
+                  format="auto"
+                  orientation="auto"
+                  variant="auto"
+                  @change="handleStartTimePickerChange"
+                />
+              </div>
+
+              <div class="schedule-footer">
+                <span class="schedule-hint">Optional · Uses your local timezone</span>
+                <m3e-button
+                  v-if="hasScheduleInput"
+                  :disabled="submitting"
+                  size="small"
+                  type="button"
+                  variant="text"
+                  @click="clearSchedule"
+                >
+                  <m3e-icon slot="icon" name="close" />
+                  Clear schedule
+                </m3e-button>
+              </div>
+            </div>
           </form>
         </m3e-step-panel>
 
@@ -198,6 +296,13 @@
                 <m3e-divider />
 
                 <div class="review-row">
+                  <span class="review-label">Scheduled start</span>
+                  <span class="review-value">{{ reviewScheduledStart }}</span>
+                </div>
+
+                <m3e-divider />
+
+                <div class="review-row">
                   <span class="review-label">Planned route</span>
                   <span class="review-value">{{ reviewRouteSummary }}</span>
                 </div>
@@ -267,9 +372,11 @@
 </template>
 
 <script setup lang="ts">
+import type { M3eDatepickerElement } from '@m3e/web/datepicker'
 import type { M3eDialogElement } from '@m3e/web/dialog'
 import type { M3eFormFieldElement } from '@m3e/web/form-field'
 import type { M3eStepperElement } from '@m3e/web/stepper'
+import type { M3eTimepickerElement } from '@m3e/web/timepicker'
 import type {
   GpxRoutePreview,
   Race,
@@ -280,6 +387,13 @@ import { computed, nextTick, ref } from 'vue'
 import { raceService } from '@/services/race'
 import { MAX_RACE_NAME_LENGTH } from '@/types/race'
 import { formatFileSize, parseGpxRoutePreview, validateGpxFile } from '@/utils/gpx'
+import {
+  formatScheduledDate,
+  formatScheduledStart,
+  formatScheduledTime,
+  parseScheduledStart,
+  toScheduledStartIso,
+} from '@/utils/race'
 import { formatDistanceKm } from '@/utils/raceMetrics'
 
 type DialogMode = 'create' | 'edit'
@@ -292,6 +406,10 @@ const dialogRef = ref<M3eDialogElement | null>(null)
 const stepperRef = ref<M3eStepperElement | null>(null)
 const detailsFormRef = ref<HTMLFormElement | null>(null)
 const nameFieldRef = ref<M3eFormFieldElement | null>(null)
+const startDateFieldRef = ref<M3eFormFieldElement | null>(null)
+const startTimeFieldRef = ref<M3eFormFieldElement | null>(null)
+const startDatepickerRef = ref<M3eDatepickerElement | null>(null)
+const startTimepickerRef = ref<M3eTimepickerElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
 const mode = ref<DialogMode>('create')
@@ -301,6 +419,10 @@ const createdRaceWithoutGpx = ref<Race | null>(null)
 
 const name = ref('')
 const nameError = ref('')
+const startDate = ref<Date | null>(null)
+const startTime = ref<Date | null>(null)
+const startDateError = ref('')
+const startTimeError = ref('')
 const existingRoute = ref<RouteCoordinate[]>([])
 const removeExistingRoute = ref(false)
 
@@ -313,6 +435,20 @@ const submitting = ref(false)
 const submitError = ref('')
 
 const trimmedName = computed(() => name.value.trim())
+
+const formattedStartDate = computed(() => formatScheduledDate(startDate.value))
+const formattedStartTime = computed(() => formatScheduledTime(startTime.value))
+const hasScheduleInput = computed(() => startDate.value !== null || startTime.value !== null)
+const scheduledStartIso = computed(() => toScheduledStartIso(startDate.value, startTime.value))
+const reviewScheduledStart = computed(
+  () => formatScheduledStart(scheduledStartIso.value) || 'Not scheduled',
+)
+const detailsStepError = computed(
+  () => nameError.value || startDateError.value || startTimeError.value,
+)
+const isScheduleComplete = computed(
+  () => !hasScheduleInput.value || (startDate.value !== null && startTime.value !== null),
+)
 
 const existingRouteDistanceKm = computed(() =>
   raceService.calculateRouteDistanceKm(existingRoute.value),
@@ -338,7 +474,15 @@ const reviewRouteSummary = computed(() => {
 })
 
 const canSubmit = computed(() => {
-  if (submitting.value || gpxError.value) return false
+  if (
+    submitting.value ||
+    gpxError.value ||
+    startDateError.value ||
+    startTimeError.value ||
+    !isScheduleComplete.value
+  ) {
+    return false
+  }
   return trimmedName.value.length > 0 && trimmedName.value.length <= MAX_RACE_NAME_LENGTH
 })
 
@@ -365,11 +509,21 @@ function resetStepperToFirstStep(): void {
   activeStep.value = 0
 }
 
+async function syncScheduleFields(): Promise<void> {
+  await nextTick()
+  startDateFieldRef.value?.notifyControlStateChange(false)
+  startTimeFieldRef.value?.notifyControlStateChange(false)
+}
+
 function resetFormState(): void {
   editingRace.value = null
   createdRaceWithoutGpx.value = null
   name.value = ''
   nameError.value = ''
+  startDate.value = null
+  startTime.value = null
+  startDateError.value = ''
+  startTimeError.value = ''
   existingRoute.value = []
   removeExistingRoute.value = false
   selectedFile.value = null
@@ -389,6 +543,7 @@ async function openCreate(): Promise<void> {
   await dialogRef.value?.show()
   await nextTick()
   resetStepperToFirstStep()
+  await syncScheduleFields()
   nameFieldRef.value?.notifyControlStateChange(false)
 }
 
@@ -397,10 +552,14 @@ async function openEdit(race: Race): Promise<void> {
   resetFormState()
   editingRace.value = race
   name.value = race.name
+  const parsed = parseScheduledStart(race.scheduled_start_at)
+  startDate.value = parsed
+  startTime.value = parsed
   existingRoute.value = race.route ?? []
   await dialogRef.value?.show()
   await nextTick()
   resetStepperToFirstStep()
+  await syncScheduleFields()
   nameFieldRef.value?.notifyControlStateChange(false)
 }
 
@@ -417,8 +576,11 @@ function handleDialogClosed(): void {
   if (createdRaceWithoutGpx.value) {
     emit('saved', createdRaceWithoutGpx.value, 'create')
   }
+  startDatepickerRef.value?.hide()
+  startTimepickerRef.value?.hide()
   resetFormState()
   resetStepperToFirstStep()
+  void syncScheduleFields()
 }
 
 function validateDetailsStep(): boolean {
@@ -430,18 +592,83 @@ function validateDetailsStep(): boolean {
     error = `Race name cannot exceed ${MAX_RACE_NAME_LENGTH} characters`
   }
 
+  let dateErr = ''
+  let timeErr = ''
+  if (startDate.value !== null && startTime.value === null) {
+    timeErr = 'Please enter a start time'
+  } else if (startTime.value !== null && startDate.value === null) {
+    dateErr = 'Please enter a start date'
+  }
+
   nameError.value = error
+  startDateError.value = dateErr
+  startTimeError.value = timeErr
   const detailsStep = stepperRef.value?.steps[0]
   if (detailsStep) {
-    detailsStep.invalid = Boolean(error)
+    detailsStep.invalid = Boolean(error || dateErr || timeErr)
   }
-  return !error
+  return !error && !dateErr && !timeErr
 }
 
 function handleNameInput(): void {
   if (nameError.value) {
     validateDetailsStep()
   }
+}
+
+function toggleStartDatePicker(event: Event): void {
+  const picker = startDatepickerRef.value
+  const trigger = event.currentTarget as HTMLElement | null
+  if (!picker || !trigger) return
+  if (!picker.isOpen) {
+    const now = new Date()
+    const initial = startDate.value ?? new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    picker.startAt = initial
+    picker.date = initial
+  }
+  void picker.toggle(trigger, startDateFieldRef.value ?? undefined)
+}
+
+function toggleStartTimePicker(event: Event): void {
+  const picker = startTimepickerRef.value
+  const trigger = event.currentTarget as HTMLElement | null
+  if (!picker || !trigger) return
+  if (!picker.isOpen) {
+    const now = new Date()
+    const initial =
+      startTime.value ??
+      new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes(), 0, 0)
+    picker.date = initial
+  }
+  void picker.toggle(trigger, startTimeFieldRef.value ?? undefined)
+}
+
+async function handleStartDatePickerChange(): Promise<void> {
+  startDate.value = startDatepickerRef.value?.date ?? null
+  await syncScheduleFields()
+  if (startDateError.value || startTimeError.value) {
+    validateDetailsStep()
+  }
+}
+
+async function handleStartTimePickerChange(): Promise<void> {
+  startTime.value = startTimepickerRef.value?.date ?? null
+  await syncScheduleFields()
+  if (startDateError.value || startTimeError.value) {
+    validateDetailsStep()
+  }
+}
+
+function clearSchedule(): void {
+  startDate.value = null
+  startTime.value = null
+  startDateError.value = ''
+  startTimeError.value = ''
+  const detailsStep = stepperRef.value?.steps[0]
+  if (detailsStep) {
+    detailsStep.invalid = Boolean(nameError.value)
+  }
+  void syncScheduleFields()
 }
 
 function handleStepperChange(): void {
@@ -575,7 +802,10 @@ async function handleSubmit(): Promise<void> {
     if (mode.value === 'create') {
       let currentRace = createdRaceWithoutGpx.value
       if (!currentRace) {
-        currentRace = await raceService.createRace({ name: trimmedName.value })
+        currentRace = await raceService.createRace({
+          name: trimmedName.value,
+          scheduled_start_at: scheduledStartIso.value,
+        })
       }
 
       if (selectedFile.value) {
@@ -603,8 +833,12 @@ async function handleSubmit(): Promise<void> {
     if (trimmedName.value !== original.name) {
       updatePayload.name = trimmedName.value
     }
+    const originalScheduledIso = parseScheduledStart(original.scheduled_start_at)?.toISOString() ?? null
+    if (scheduledStartIso.value !== originalScheduledIso) {
+      updatePayload.scheduled_start_at = scheduledStartIso.value
+    }
 
-    if (updatePayload.name !== undefined) {
+    if (updatePayload.name !== undefined || updatePayload.scheduled_start_at !== undefined) {
       currentRace = await raceService.updateRace(original.uid, updatePayload)
     }
 
@@ -668,6 +902,41 @@ defineExpose({ openCreate, openEdit, close })
 
 .full-width {
   width: 100%;
+}
+
+.schedule-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.schedule-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.picker-input {
+  cursor: pointer;
+}
+
+.schedule-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 2rem;
+}
+
+.schedule-hint {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: var(--md-sys-typescale-body-small-font-size);
+}
+
+@media (max-width: 520px) {
+  .schedule-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .sr-only {

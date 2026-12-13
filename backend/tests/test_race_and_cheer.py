@@ -23,7 +23,7 @@ from app.main import app
 from app.models.cheer import CheerMessage
 from app.models.race import Race, RaceStatus
 from app.models.user import User
-from app.schemas.race import RaceTelemetryPayload
+from app.schemas.race import RaceCreate, RaceTelemetryPayload, RaceUpdate
 
 
 def test_telemetry_schema_validation_bounds():
@@ -298,3 +298,167 @@ async def test_delete_race_gpx_clears_route_for_owner_and_rejects_non_owner(monk
         non_owner_resp = await client.delete(f"/api/race/{race_uid}/gpx")
 
     assert non_owner_resp.status_code == 403
+
+
+def test_race_scheduled_start_schema_normalization_and_validation():
+    created = RaceCreate(name="City Marathon", scheduled_start_at="2026-10-18T09:30:00+02:00")
+    assert created.scheduled_start_at == datetime(2026, 10, 18, 7, 30, tzinfo=UTC)
+
+    created_none = RaceCreate(name="City Marathon")
+    assert created_none.scheduled_start_at is None
+
+    updated = RaceUpdate(scheduled_start_at="2026-10-18T08:00:00Z")
+    assert updated.scheduled_start_at == datetime(2026, 10, 18, 8, 0, tzinfo=UTC)
+
+    cleared = RaceUpdate(scheduled_start_at=None)
+    assert "scheduled_start_at" in cleared.model_fields_set
+    assert cleared.scheduled_start_at is None
+
+    with pytest.raises(ValidationError):
+        RaceCreate(name="Naive Start", scheduled_start_at="2026-10-18T09:30:00")
+
+    with pytest.raises(ValidationError):
+        RaceUpdate(scheduled_start_at="2026-10-18T09:30:00")
+
+
+async def test_post_race_with_and_without_scheduled_start(monkeypatch):
+    owner_uid = uuid.uuid4()
+    captured_payloads: list[RaceCreate] = []
+
+    async def fake_create_race(db, race_data: RaceCreate, user_uid=None):
+        captured_payloads.append(race_data)
+        return Race(
+            uid=uuid.uuid4(),
+            slug="city-marathon",
+            name=race_data.name,
+            status=RaceStatus.INACTIVE.value,
+            scheduled_start_at=race_data.scheduled_start_at,
+            user_uid=user_uid,
+            route=[],
+        )
+
+    app.dependency_overrides[get_db_session] = lambda: AsyncMock()
+    app.dependency_overrides[get_current_user] = lambda: User(
+        uid=owner_uid,
+        username="Owner",
+        email="owner@example.com",
+        hashed_password="x",
+        is_active=True,
+    )
+    monkeypatch.setattr(crud_race, "create_race", fake_create_race)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        with_schedule = await client.post(
+            "/api/race/",
+            json={
+                "name": "City Marathon",
+                "scheduled_start_at": "2026-10-18T09:30:00+02:00",
+            },
+        )
+        without_schedule = await client.post(
+            "/api/race/",
+            json={"name": "Unscheduled Run"},
+        )
+
+    assert with_schedule.status_code == 201
+    assert with_schedule.json()["scheduled_start_at"] == "2026-10-18T07:30:00Z"
+    assert captured_payloads[0].scheduled_start_at == datetime(2026, 10, 18, 7, 30, tzinfo=UTC)
+
+    assert without_schedule.status_code == 201
+    assert without_schedule.json()["scheduled_start_at"] is None
+    assert captured_payloads[1].scheduled_start_at is None
+
+
+async def test_crud_update_race_preserves_and_clears_scheduled_start(monkeypatch):
+    race_uid = uuid.uuid4()
+    captured_sqls: list[str] = []
+    captured_params: list[dict] = []
+
+    class _UpdateResult:
+        def scalar_one_or_none(self):
+            return race_uid
+
+    async def fake_execute(stmt):
+        compiled = stmt.compile(dialect=postgresql.dialect())
+        captured_sqls.append(str(compiled))
+        captured_params.append(dict(compiled.params))
+        return _UpdateResult()
+
+    fake_db = AsyncMock()
+    fake_db.execute = fake_execute
+    monkeypatch.setattr(
+        crud_race,
+        "get_race",
+        AsyncMock(
+            return_value=Race(
+                uid=race_uid,
+                slug="city-run",
+                name="City Run",
+                status=RaceStatus.INACTIVE.value,
+                route=[],
+            )
+        ),
+    )
+
+    scheduled_dt = datetime(2026, 10, 18, 7, 30, tzinfo=UTC)
+    await crud_race.update_race(fake_db, race_uid, RaceUpdate(scheduled_start_at=scheduled_dt))
+    await crud_race.update_race(fake_db, race_uid, RaceUpdate(scheduled_start_at=None))
+    await crud_race.update_race(fake_db, race_uid, RaceUpdate(name="Renamed"))
+
+    assert "scheduled_start_at" in captured_sqls[0]
+    assert scheduled_dt in captured_params[0].values()
+
+    assert "scheduled_start_at" in captured_sqls[1]
+    assert None in captured_params[1].values()
+
+    assert "scheduled_start_at" not in captured_sqls[2]
+    assert "name" in captured_sqls[2]
+
+
+async def test_put_race_sets_and_clears_scheduled_start(monkeypatch):
+    owner_uid = uuid.uuid4()
+    race_uid = uuid.uuid4()
+    race_meta = Race(uid=race_uid, user_uid=owner_uid, status=RaceStatus.INACTIVE.value)
+    captured_updates: list[RaceUpdate] = []
+
+    async def fake_update_race(db, race_uid, race_data: RaceUpdate):
+        captured_updates.append(race_data)
+        return Race(
+            uid=race_uid,
+            slug="city-run",
+            name="City Run",
+            status=RaceStatus.INACTIVE.value,
+            scheduled_start_at=race_data.scheduled_start_at,
+            user_uid=owner_uid,
+            route=[],
+        )
+
+    app.dependency_overrides[get_db_session] = lambda: AsyncMock()
+    app.dependency_overrides[get_current_user] = lambda: User(
+        uid=owner_uid,
+        username="Owner",
+        email="owner@example.com",
+        hashed_password="x",
+        is_active=True,
+    )
+    monkeypatch.setattr(crud_race, "get_race_metadata", AsyncMock(return_value=race_meta))
+    monkeypatch.setattr(crud_race, "update_race", fake_update_race)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        set_resp = await client.put(
+            f"/api/race/{race_uid}",
+            json={"scheduled_start_at": "2026-10-18T09:30:00+02:00"},
+        )
+        clear_resp = await client.put(
+            f"/api/race/{race_uid}",
+            json={"scheduled_start_at": None},
+        )
+
+    assert set_resp.status_code == 200
+    assert set_resp.json()["scheduled_start_at"] == "2026-10-18T07:30:00Z"
+    assert captured_updates[0].scheduled_start_at == datetime(2026, 10, 18, 7, 30, tzinfo=UTC)
+
+    assert clear_resp.status_code == 200
+    assert clear_resp.json()["scheduled_start_at"] is None
+    assert "scheduled_start_at" in captured_updates[1].model_fields_set
+    assert captured_updates[1].scheduled_start_at is None

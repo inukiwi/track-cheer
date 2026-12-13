@@ -91,7 +91,7 @@ import DeleteRaceDialog from '@/components/DeleteRaceDialog.vue'
 import RaceFormDialog from '@/components/RaceFormDialog.vue'
 import { raceService } from '@/services/race'
 import { useAuthStore } from '@/stores/auth'
-import { getRaceRoute } from '@/utils/race'
+import { formatScheduledStart, getRaceRoute } from '@/utils/race'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -184,8 +184,16 @@ function formatStatus(status: RaceStatus): string {
 }
 
 function formatRaceMeta(race: Race): string {
+  const parts: string[] = []
+  const scheduled = formatScheduledStart(race.scheduled_start_at)
+  if (scheduled) {
+    parts.push(scheduled)
+  }
   const distanceKm = raceService.calculateRouteDistanceKm(race.route)
-  return distanceKm !== null ? `${distanceKm} km` : ''
+  if (distanceKm !== null) {
+    parts.push(`${distanceKm} km`)
+  }
+  return parts.join(' · ')
 }
 </script>
 

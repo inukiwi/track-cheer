@@ -2,6 +2,21 @@
   <div class="details-cards">
     <m3e-card class="panel-card" variant="outlined">
       <div slot="content" class="summary-grid">
+        <template v-if="scheduledStartLabel">
+          <div class="summary-stat summary-stat--wide">
+            <div class="summary-label">
+              <m3e-icon name="event" />
+              Scheduled start
+            </div>
+            <div class="summary-value">{{ scheduledStartLabel }}</div>
+            <div v-if="scheduledStartSubtext" class="summary-subtext">
+              {{ scheduledStartSubtext }}
+            </div>
+          </div>
+
+          <m3e-divider class="summary-divider" />
+        </template>
+
         <div class="summary-stat">
           <div class="summary-label">
             <m3e-icon name="update" />
@@ -106,6 +121,7 @@
 <script setup lang="ts">
 import type { Race, RaceMetrics, RaceMilestone } from '@/types/race'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { formatCountdown, formatScheduledStart, parseScheduledStart } from '@/utils/race'
 import {
   formatClockTime,
   formatDistanceKm,
@@ -142,6 +158,19 @@ onBeforeUnmount(() => {
 const hasBatteryData = computed(
   () => props.wearableBatteryPct !== null || props.phoneBatteryPct !== null,
 )
+
+const scheduledStartDate = computed(() => parseScheduledStart(props.race.scheduled_start_at))
+const scheduledStartLabel = computed(() => formatScheduledStart(props.race.scheduled_start_at))
+const scheduledStartSubtext = computed(() => {
+  if (!scheduledStartDate.value) return ''
+  if (props.race.status === 'inactive') {
+    const countdown = formatCountdown(scheduledStartDate.value.getTime(), nowMs.value)
+    if (countdown === 'Starting soon') return 'Starting soon'
+    if (countdown) return `Starts ${countdown}`
+    return 'Start time passed'
+  }
+  return 'Scheduled start'
+})
 
 const reachedCount = computed(
   () => props.milestones.filter((milestone) => milestone.status === 'reached').length,
@@ -181,6 +210,9 @@ function formatMilestoneSubtitle(milestone: RaceMilestone): string {
   if (milestone.elapsedMs !== null && milestone.clockTimeMs !== null) {
     return `Est. ${formatDuration(milestone.elapsedMs)} · ETA ${formatClockTime(milestone.clockTimeMs)}`
   }
+  if (milestone.kind === 'start' && scheduledStartLabel.value) {
+    return `Scheduled ${scheduledStartLabel.value}`
+  }
   return 'Upcoming'
 }
 </script>
@@ -206,6 +238,11 @@ function formatMilestoneSubtitle(milestone: RaceMilestone): string {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+}
+
+.summary-stat--wide,
+.summary-divider {
+  grid-column: 1 / -1;
 }
 
 .summary-label {
