@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db_session
 from app.core.errors import AppError
+from app.core.rate_limit import require_rate_limit
 from app.core.security import decode_token
 from app.crud import race as crud_race
 from app.crud.user import get_user_by_id
@@ -17,6 +18,10 @@ from app.models.user import User
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
 AsyncSessionDependency = Annotated[AsyncSession, Depends(get_db_session)]
+
+auth_rate_limit = Depends(
+    require_rate_limit("auth", "rate_limit_auth_requests", "rate_limit_auth_window_seconds")
+)
 
 
 async def get_current_user(

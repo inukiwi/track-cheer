@@ -26,6 +26,9 @@ describe('username validation and normalization', () => {
     assert.ok(validateUsername('runner.one'))
     assert.ok(validateUsername('runner/one'))
     assert.ok(validateUsername('runner@example'))
+    assert.equal(validateUsername('me'), 'This username is reserved')
+    assert.equal(validateUsername('ME'), 'This username is reserved')
+    assert.equal(validateUsername('  Me  '), 'This username is reserved')
   })
 })
 

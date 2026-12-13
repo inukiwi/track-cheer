@@ -7,6 +7,7 @@ MAX_DISPLAY_NAME_LENGTH = 24
 MAX_SENDER_NAME_LENGTH = 24
 MAX_USERNAME_LENGTH = 64
 DEFAULT_SENDER_NAME = "Supporter"
+RESERVED_USERNAMES = frozenset({"me"})
 
 _EMAIL_REGEX = re.compile(
     r"^[^@\s<>()\[\],;:\\\"]+@[^@\s<>()\[\],;:\\\"]+\.[^@\s<>()\[\],;:\\\"]+$"
@@ -71,6 +72,8 @@ def normalize_username(value: str) -> str:
             "Username may only contain letters, numbers, hyphens, and underscores "
             f"(max {MAX_USERNAME_LENGTH} characters)"
         )
+    if normalized.lower() in RESERVED_USERNAMES:
+        raise ValueError("This username is reserved")
     return normalized
 
 

@@ -2,6 +2,7 @@ import type { User } from '../types/auth'
 
 export const MAX_USERNAME_LENGTH = 64
 export const USERNAME_PATTERN = '[A-Za-z0-9_-]+'
+export const RESERVED_USERNAMES = new Set(['me'])
 
 const USERNAME_REGEX = /^[A-Za-z0-9_-]+$/
 
@@ -33,6 +34,9 @@ export function validateUsername(value: string): string | null {
   }
   if (!USERNAME_REGEX.test(trimmed)) {
     return 'Username may only contain letters, numbers, hyphens, and underscores'
+  }
+  if (RESERVED_USERNAMES.has(trimmed.toLowerCase())) {
+    return 'This username is reserved'
   }
   return null
 }

@@ -9,6 +9,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { clearTokens, getAccessToken, getRefreshToken, setTokens } from '@/services/api'
 import { authService } from '@/services/auth'
+import { userService } from '@/services/user'
 import { getUserDisplayName } from '@/utils/user'
 
 export const useAuthStore = defineStore('auth', () => {
@@ -48,7 +49,7 @@ export const useAuthStore = defineStore('auth', () => {
     if (getAccessToken() || getRefreshToken()) {
       loading.value = true
       try {
-        user.value = await authService.getMe()
+        user.value = await userService.getMe()
       } catch {
         clearTokens()
         user.value = null
@@ -65,7 +66,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const tokens = await authService.login(payload)
       setTokens(tokens.access_token, tokens.refresh_token)
-      user.value = await authService.getMe()
+      user.value = await userService.getMe()
       initialized.value = true
     } catch (err) {
       clearTokens()
@@ -91,7 +92,7 @@ export const useAuthStore = defineStore('auth', () => {
         password: payload.password,
       })
       setTokens(tokens.access_token, tokens.refresh_token)
-      user.value = await authService.getMe()
+      user.value = await userService.getMe()
       initialized.value = true
       return true
     } catch {
@@ -118,13 +119,13 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function updateProfile(payload: UpdateProfilePayload): Promise<User> {
-    const updated = await authService.updateMe(payload)
+    const updated = await userService.updateMe(payload)
     user.value = updated
     return updated
   }
 
   async function changePassword(payload: ChangePasswordPayload): Promise<void> {
-    const tokens = await authService.changePassword(payload)
+    const tokens = await userService.changePassword(payload)
     setTokens(tokens.access_token, tokens.refresh_token)
   }
 

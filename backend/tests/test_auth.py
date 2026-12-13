@@ -167,7 +167,8 @@ async def test_register_duplicate_username_returns_409(monkeypatch):
     assert resp.json()["code"] == "USERNAME_ALREADY_EXISTS"
 
 
-async def test_register_rejects_invalid_inputs():
+async def test_register_rejects_invalid_inputs(monkeypatch):
+    monkeypatch.setattr(settings, "rate_limit_auth_requests", 50)
     app.dependency_overrides[get_db_session] = lambda: AsyncMock()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         bad_email = await client.post(
@@ -192,7 +193,17 @@ async def test_register_rejects_invalid_inputs():
             },
         )
         invalid_usernames = []
-        for bad_username in ("Runner One", "runner.one", "runner/one", "runner@1", "   ", "a" * 65):
+        for bad_username in (
+            "Runner One",
+            "runner.one",
+            "runner/one",
+            "runner@1",
+            "   ",
+            "a" * 65,
+            "me",
+            "ME",
+            "  Me  ",
+        ):
             invalid_usernames.append(
                 await client.post(
                     "/api/auth/register",
@@ -304,9 +315,9 @@ async def test_me_rejects_refresh_token_and_missing_token_type(monkeypatch):
     access_jwt = create_access_token({"sub": str(user.uid)})
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        r1 = await client.get("/api/auth/me", headers={"Authorization": f"Bearer {refresh_jwt}"})
-        r2 = await client.get("/api/auth/me", headers={"Authorization": f"Bearer {no_type_jwt}"})
-        r3 = await client.get("/api/auth/me", headers={"Authorization": f"Bearer {access_jwt}"})
+        r1 = await client.get("/api/user/me", headers={"Authorization": f"Bearer {refresh_jwt}"})
+        r2 = await client.get("/api/user/me", headers={"Authorization": f"Bearer {no_type_jwt}"})
+        r3 = await client.get("/api/user/me", headers={"Authorization": f"Bearer {access_jwt}"})
 
     assert r1.status_code == 401
     assert r2.status_code == 401
@@ -319,7 +330,7 @@ async def test_me_rejects_refresh_token_and_missing_token_type(monkeypatch):
     access_jwt_with_display = create_access_token({"sub": str(user_with_display.uid)})
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         r4 = await client.get(
-            "/api/auth/me",
+            "/api/user/me",
             headers={"Authorization": f"Bearer {access_jwt_with_display}"},
         )
     assert r4.status_code == 200
@@ -393,7 +404,7 @@ async def test_patch_me_updates_clears_and_validates_display_name(monkeypatch):
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         set_resp = await client.patch(
-            "/api/auth/me",
+            "/api/user/me",
             headers=headers,
             json={"display_name": "  Jane Runner  "},
         )
@@ -403,13 +414,13 @@ async def test_patch_me_updates_clears_and_validates_display_name(monkeypatch):
         assert fake_db.commit.await_count == 1
         assert fake_db.refresh.await_count == 1
 
-        noop_resp = await client.patch("/api/auth/me", headers=headers, json={})
+        noop_resp = await client.patch("/api/user/me", headers=headers, json={})
         assert noop_resp.status_code == 200
         assert noop_resp.json()["display_name"] == "Jane Runner"
         assert fake_db.commit.await_count == 1
 
         clear_null_resp = await client.patch(
-            "/api/auth/me",
+            "/api/user/me",
             headers=headers,
             json={"display_name": None},
         )
@@ -421,7 +432,7 @@ async def test_patch_me_updates_clears_and_validates_display_name(monkeypatch):
 
         user.display_name = "Temp Name"
         clear_blank_resp = await client.patch(
-            "/api/auth/me",
+            "/api/user/me",
             headers=headers,
             json={"display_name": "   "},
         )
@@ -431,17 +442,17 @@ async def test_patch_me_updates_clears_and_validates_display_name(monkeypatch):
         assert fake_db.commit.await_count == 3
 
         too_long_resp = await client.patch(
-            "/api/auth/me",
+            "/api/user/me",
             headers=headers,
             json={"display_name": "x" * 256},
         )
         assert too_long_resp.status_code == 422
 
-        unauth_resp = await client.patch("/api/auth/me", json={"display_name": "Jane"})
+        unauth_resp = await client.patch("/api/user/me", json={"display_name": "Jane"})
         assert unauth_resp.status_code == 401
 
         bad_token_resp = await client.patch(
-            "/api/auth/me",
+            "/api/user/me",
             headers={"Authorization": "Bearer invalid-token"},
             json={"display_name": "Jane"},
         )
@@ -486,7 +497,7 @@ async def test_patch_me_updates_email_with_current_password_and_normalizes(monke
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         same_email_resp = await client.patch(
-            "/api/auth/me",
+            "/api/user/me",
             headers=headers,
             json={"email": "  RUNNER@example.com  "},
         )
@@ -495,7 +506,7 @@ async def test_patch_me_updates_email_with_current_password_and_normalizes(monke
         assert fake_db.commit.await_count == 0
 
         update_resp = await client.patch(
-            "/api/auth/me",
+            "/api/user/me",
             headers=headers,
             json={
                 "email": "  New@Example.COM  ",
@@ -523,7 +534,7 @@ async def test_patch_me_email_validation_and_conflicts(monkeypatch):
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         missing_pw = await client.patch(
-            "/api/auth/me",
+            "/api/user/me",
             headers=headers,
             json={"email": "new@example.com"},
         )
@@ -531,7 +542,7 @@ async def test_patch_me_email_validation_and_conflicts(monkeypatch):
         assert missing_pw.json()["code"] == "CURRENT_PASSWORD_REQUIRED"
 
         wrong_pw = await client.patch(
-            "/api/auth/me",
+            "/api/user/me",
             headers=headers,
             json={"email": "new@example.com", "current_password": "WrongPassword!"},
         )
@@ -540,14 +551,14 @@ async def test_patch_me_email_validation_and_conflicts(monkeypatch):
         assert fake_db.commit.await_count == 0
 
         bad_email = await client.patch(
-            "/api/auth/me",
+            "/api/user/me",
             headers=headers,
             json={"email": "not-an-email", "current_password": "CorrectPass123!"},
         )
         assert bad_email.status_code == 422
 
         null_email = await client.patch(
-            "/api/auth/me",
+            "/api/user/me",
             headers=headers,
             json={"email": None, "current_password": "CorrectPass123!"},
         )
@@ -560,7 +571,7 @@ async def test_patch_me_email_validation_and_conflicts(monkeypatch):
                 AsyncMock(side_effect=crud_user.DuplicateEmailError("exists")),
             )
             conflict_resp = await client.patch(
-                "/api/auth/me",
+                "/api/user/me",
                 headers=headers,
                 json={"email": "taken@example.com", "current_password": "CorrectPass123!"},
             )
@@ -595,7 +606,7 @@ async def test_put_me_password_changes_password_and_rotates_tokens(monkeypatch):
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.put(
-            "/api/auth/me/password",
+            "/api/user/me/password",
             headers=headers,
             json={
                 "current_password": "CorrectPass123!",
@@ -632,7 +643,7 @@ async def test_put_me_password_rejects_invalid_requests(monkeypatch):
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         wrong_pw = await client.put(
-            "/api/auth/me/password",
+            "/api/user/me/password",
             headers=headers,
             json={
                 "current_password": "WrongPassword!",
@@ -645,7 +656,7 @@ async def test_put_me_password_rejects_invalid_requests(monkeypatch):
         assert fake_db.commit.await_count == 0
 
         same_pw = await client.put(
-            "/api/auth/me/password",
+            "/api/user/me/password",
             headers=headers,
             json={
                 "current_password": "CorrectPass123!",
@@ -655,7 +666,7 @@ async def test_put_me_password_rejects_invalid_requests(monkeypatch):
         assert same_pw.status_code == 422
 
         short_pw = await client.put(
-            "/api/auth/me/password",
+            "/api/user/me/password",
             headers=headers,
             json={
                 "current_password": "CorrectPass123!",
@@ -665,7 +676,7 @@ async def test_put_me_password_rejects_invalid_requests(monkeypatch):
         assert short_pw.status_code == 422
 
         long_pw = await client.put(
-            "/api/auth/me/password",
+            "/api/user/me/password",
             headers=headers,
             json={
                 "current_password": "CorrectPass123!",
@@ -675,7 +686,7 @@ async def test_put_me_password_rejects_invalid_requests(monkeypatch):
         assert long_pw.status_code == 422
 
         unauth = await client.put(
-            "/api/auth/me/password",
+            "/api/user/me/password",
             json={
                 "current_password": "CorrectPass123!",
                 "new_password": "NewStrongPassword456!",
@@ -684,7 +695,7 @@ async def test_put_me_password_rejects_invalid_requests(monkeypatch):
         assert unauth.status_code == 401
 
         bad_token = await client.put(
-            "/api/auth/me/password",
+            "/api/user/me/password",
             headers={"Authorization": "Bearer invalid-token"},
             json={
                 "current_password": "CorrectPass123!",
