@@ -11,6 +11,7 @@ from app.core.security import (
     create_access_token,
     create_refresh_token,
     decode_token,
+    hash_password_async,
     hash_token,
     verify_password_async,
 )
@@ -126,6 +127,46 @@ async def rotate_refresh_token(
     return {
         "access_token": new_access_token,
         "refresh_token": new_refresh_token,
+        "token_type": "bearer",
+    }
+
+
+async def change_user_password(
+    db: AsyncSession,
+    user: User,
+    current_password: str,
+    new_password: str,
+) -> dict[str, str] | None:
+    """
+    Verify current password, update password hash, revoke all active refresh tokens,
+    and issue a fresh token pair for the active session.
+    """
+    if not await verify_password_async(current_password, user.hashed_password):
+        return None
+
+    user.hashed_password = await hash_password_async(new_password)
+    now = datetime.now(UTC)
+    await db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_uid == user.uid)
+        .where(RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+
+    access_token = create_access_token(data={"sub": str(user.uid)})
+    refresh_token, refresh_expires_at = create_refresh_token(data={"sub": str(user.uid)})
+    db.add(
+        RefreshToken(
+            user_uid=user.uid,
+            token_hash=hash_token(refresh_token),
+            expires_at=refresh_expires_at,
+        )
+    )
+    await db.commit()
+
+    return {
+        "access_token": access_token,
+        "refresh_token": refresh_token,
         "token_type": "bearer",
     }
 

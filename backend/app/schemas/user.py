@@ -1,12 +1,13 @@
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.lib.validators import NonBlankStr, NormalizedEmail
+from app.lib.validators import NonBlankStr, NormalizedEmail, OptionalDisplayName
 
 
 class UserCreate(BaseModel):
     username: NonBlankStr = Field(min_length=1, max_length=255)
+    display_name: OptionalDisplayName = None
     email: NormalizedEmail
     password: str = Field(min_length=8, max_length=128)
 
@@ -16,9 +17,33 @@ class UserLogin(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class UserUpdate(BaseModel):
+    display_name: OptionalDisplayName = None
+    email: NormalizedEmail | None = None
+    current_password: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def validate_non_null_email(self) -> "UserUpdate":
+        if "email" in self.model_fields_set and self.email is None:
+            raise ValueError("Email must not be null")
+        return self
+
+
+class UserPasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+    @model_validator(mode="after")
+    def validate_distinct_password(self) -> "UserPasswordChange":
+        if self.new_password == self.current_password:
+            raise ValueError("New password must be different from your current password")
+        return self
+
+
 class UserResponse(BaseModel):
     uid: uuid.UUID
     username: str
+    display_name: str | None = None
     email: str
     is_active: bool
 

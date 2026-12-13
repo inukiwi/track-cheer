@@ -20,9 +20,27 @@
 
       <div slot="trailing" class="app-bar-actions">
         <template v-if="isAuthenticated">
-          <span v-if="authStore.user?.username" class="account-name">
-            {{ authStore.user.username }}
-          </span>
+          <template v-if="authStore.displayName">
+            <m3e-button
+              id="account-profile-button"
+              class="account-button"
+              variant="text"
+              aria-label="Edit profile"
+              @click="openProfileDialog"
+            >
+              <m3e-icon slot="icon" name="account_circle" />
+              <span class="account-name">{{ authStore.displayName }}</span>
+            </m3e-button>
+            <m3e-tooltip for="account-profile-button" position="below">Edit profile</m3e-tooltip>
+
+            <m3e-icon-button
+              class="account-icon-button"
+              aria-label="Edit profile"
+              @click="openProfileDialog"
+            >
+              <m3e-icon name="account_circle" />
+            </m3e-icon-button>
+          </template>
           <m3e-button variant="text" @click="handleLogout">
             <m3e-icon slot="icon" name="logout" />
             Sign out
@@ -108,6 +126,8 @@
     </m3e-drawer-container>
 
     <div id="mobile-bottom-sheet" />
+
+    <ProfileDialog v-if="isAuthenticated" ref="profileDialogRef" />
   </div>
 </template>
 
@@ -115,6 +135,7 @@
 import type { M3eDrawerContainerElement } from '@m3e/web/drawer-container'
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, readonly, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import ProfileDialog from '@/components/ProfileDialog.vue'
 import { END_DRAWER_KEY } from '@/composables/useEndDrawer'
 import { useAuthStore } from '@/stores/auth'
 
@@ -134,6 +155,7 @@ const route = useRoute()
 const router = useRouter()
 
 const drawerContainerRef = ref<M3eDrawerContainerElement | null>(null)
+const profileDialogRef = ref<InstanceType<typeof ProfileDialog> | null>(null)
 const startDrawerOpen = ref(false)
 const endDrawerOpen = ref(false)
 
@@ -219,6 +241,10 @@ provide(END_DRAWER_KEY, {
   open: openEndDrawer,
   close: closeEndDrawer,
 })
+
+function openProfileDialog(): void {
+  void profileDialogRef.value?.open()
+}
 
 async function handleLogout(): Promise<void> {
   await authStore.logout()
@@ -357,8 +383,15 @@ function closeDrawerIfOverlay(): void {
 }
 
 .account-name {
-  color: var(--md-sys-color-on-surface-variant);
-  font-size: var(--md-sys-typescale-body-medium-font-size);
+  display: block;
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-icon-button {
+  display: none;
 }
 
 .page-content {
@@ -420,8 +453,12 @@ function closeDrawerIfOverlay(): void {
 }
 
 @media (max-width: 480px) {
-  .account-name {
+  .account-button {
     display: none;
+  }
+
+  .account-icon-button {
+    display: inline-flex;
   }
 }
 </style>

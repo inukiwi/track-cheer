@@ -16,10 +16,10 @@
         Encourage the runner in {{ raceName }} by sending them an audio message!
       </p>
 
-      <div v-if="authenticatedUsername" class="identity-row">
+      <div v-if="authenticatedSenderName" class="identity-row">
         <m3e-chip variant="outlined">
           <m3e-icon slot="icon" name="person" />
-          Sending as {{ authenticatedUsername }}
+          Sending as {{ authenticatedSenderName }}
         </m3e-chip>
       </div>
 
@@ -283,12 +283,14 @@ onBeforeUnmount(() => {
   recorder.reset()
 })
 
-const authenticatedUsername = computed(() =>
-  authStore.isAuthenticated && authStore.user?.username ? authStore.user.username : '',
+const authenticatedSenderName = computed(() =>
+  authStore.isAuthenticated && authStore.displayName
+    ? authStore.displayName.slice(0, MAX_SENDER_NAME_LENGTH).trim()
+    : '',
 )
 
 const effectiveSenderName = computed(
-  () => authenticatedUsername.value || senderName.value.trim() || DEFAULT_SENDER_NAME,
+  () => authenticatedSenderName.value || senderName.value.trim() || DEFAULT_SENDER_NAME,
 )
 
 const isBusy = computed(() => submitting.value || recorderState.value === 'processing')
@@ -329,7 +331,7 @@ function persistSenderName(): void {
 async function open(): Promise<void> {
   submitError.value = ''
   audioSupported.value = isAudioRecordingSupported()
-  if (!authenticatedUsername.value && !senderName.value) {
+  if (!authenticatedSenderName.value && !senderName.value) {
     loadSavedSenderName()
   }
   await dialogRef.value?.show()

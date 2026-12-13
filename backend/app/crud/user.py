@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password_async
 from app.models.user import User
-from app.schemas.user import UserCreate
+from app.schemas.user import UserCreate, UserUpdate
 
 
 class DuplicateEmailError(Exception):
@@ -20,6 +20,7 @@ async def create_user(db: AsyncSession, user_data: UserCreate) -> User:
         email=user_data.email,
         hashed_password=hashed_password,
         username=user_data.username,
+        display_name=user_data.display_name,
     )
     db.add(db_user)
     try:
@@ -29,6 +30,32 @@ async def create_user(db: AsyncSession, user_data: UserCreate) -> User:
         raise DuplicateEmailError("An account with this email already exists") from exc
     await db.refresh(db_user)
     return db_user
+
+
+async def update_user(db: AsyncSession, user: User, user_data: UserUpdate) -> User:
+    """Update editable profile fields on an existing user."""
+    changed = False
+    if "display_name" in user_data.model_fields_set:
+        user.display_name = user_data.display_name
+        changed = True
+    if (
+        "email" in user_data.model_fields_set
+        and user_data.email is not None
+        and user_data.email != user.email
+    ):
+        user.email = user_data.email
+        changed = True
+
+    if not changed:
+        return user
+
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise DuplicateEmailError("An account with this email already exists") from exc
+    await db.refresh(user)
+    return user
 
 
 async def get_user_by_email(db: AsyncSession, email: str) -> User | None:

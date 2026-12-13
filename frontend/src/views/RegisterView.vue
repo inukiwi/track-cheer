@@ -61,6 +61,28 @@
           >
         </m3e-form-field>
 
+        <m3e-form-field class="register-form-field" variant="outlined">
+          <label slot="label" for="register-display-name">Display name (optional)</label>
+          <input
+            id="register-display-name"
+            v-model.trim="displayName"
+            autocomplete="name"
+            :maxlength="MAX_DISPLAY_NAME_LENGTH"
+            type="text"
+            @keydown.enter.prevent="submitForm"
+          >
+          <m3e-icon-button
+            id="register-display-name-info"
+            slot="suffix"
+            aria-label="About display name"
+            type="button"
+            @click="toggleDisplayNameTooltip"
+          >
+            <m3e-icon name="info" />
+          </m3e-icon-button>
+          <span slot="hint">Shown instead of your username</span>
+        </m3e-form-field>
+
         <m3e-form-field class="register-form-field" hide-subscript="always" variant="outlined">
           <label slot="label" for="register-email">Email</label>
           <input
@@ -144,23 +166,36 @@
           <router-link class="auth-link" :to="loginLink">Sign in</router-link>
         </p>
       </form>
+
+      <m3e-tooltip
+        ref="displayNameTooltipRef"
+        class="info-tooltip"
+        for="register-display-name-info"
+        position="above"
+      >
+        Used on your profile, races, and when you send cheer messages.
+      </m3e-tooltip>
     </m3e-card>
   </main>
 </template>
 
 <script setup lang="ts">
+import type { M3eTooltipElement } from '@m3e/web/tooltip'
 import type { RouteLocationRaw } from 'vue-router'
 import { M3eSnackbar } from '@m3e/web/snackbar'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { MAX_DISPLAY_NAME_LENGTH } from '@/types/auth'
 
 const authStore = useAuthStore()
 const router = useRouter()
 const route = useRoute()
 
 const formRef = ref<HTMLFormElement | null>(null)
+const displayNameTooltipRef = ref<M3eTooltipElement | null>(null)
 const username = ref('')
+const displayName = ref('')
 const email = ref('')
 const password = ref('')
 const confirmPassword = ref('')
@@ -207,6 +242,16 @@ function getSafeRedirectTarget(): string {
   return '/'
 }
 
+function toggleDisplayNameTooltip(): void {
+  const tooltip = displayNameTooltipRef.value
+  if (!tooltip) return
+  if (tooltip.isOpen) {
+    tooltip.hide()
+  } else {
+    tooltip.show()
+  }
+}
+
 function clearConfirmPasswordError(): void {
   if (confirmPasswordError.value) {
     confirmPasswordError.value = ''
@@ -231,6 +276,7 @@ async function handleSubmit(): Promise<void> {
   try {
     const loggedIn = await authStore.register({
       username: username.value,
+      display_name: displayName.value || null,
       email: email.value,
       password: password.value,
     })
@@ -318,5 +364,9 @@ async function handleSubmit(): Promise<void> {
 
 .auth-link:hover {
   text-decoration: underline;
+}
+
+.info-tooltip {
+  --m3e-tooltip-max-width: 16rem;
 }
 </style>

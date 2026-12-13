@@ -3,7 +3,8 @@ from typing import Annotated
 
 from pydantic import AfterValidator
 
-MAX_SENDER_NAME_LENGTH = 50
+MAX_DISPLAY_NAME_LENGTH = 24
+MAX_SENDER_NAME_LENGTH = 24
 DEFAULT_SENDER_NAME = "Supporter"
 
 _EMAIL_REGEX = re.compile(
@@ -44,6 +45,19 @@ def normalize_sender_name(
     return cleaned
 
 
+def normalize_optional_display_name(value: str | None) -> str | None:
+    """Strip whitespace, convert blank strings to None, and enforce max length."""
+    if value is None:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    if len(stripped) > MAX_DISPLAY_NAME_LENGTH:
+        raise ValueError(f"Display name cannot exceed {MAX_DISPLAY_NAME_LENGTH} characters")
+    return stripped
+
+
 NormalizedEmail = Annotated[str, AfterValidator(normalize_email)]
 NonBlankStr = Annotated[str, AfterValidator(require_non_blank)]
 SenderName = Annotated[str, AfterValidator(normalize_sender_name)]
+OptionalDisplayName = Annotated[str | None, AfterValidator(normalize_optional_display_name)]

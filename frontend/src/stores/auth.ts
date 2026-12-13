@@ -1,8 +1,15 @@
-import type { LoginPayload, RegisterPayload, User } from '@/types/auth'
+import type {
+  ChangePasswordPayload,
+  LoginPayload,
+  RegisterPayload,
+  UpdateProfilePayload,
+  User,
+} from '@/types/auth'
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { clearTokens, getAccessToken, getRefreshToken, setTokens } from '@/services/api'
 import { authService } from '@/services/auth'
+import { getUserDisplayName } from '@/utils/user'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null)
@@ -12,6 +19,7 @@ export const useAuthStore = defineStore('auth', () => {
   let authConfigPromise: Promise<boolean | null> | null = null
 
   const isAuthenticated = computed(() => user.value !== null)
+  const displayName = computed(() => getUserDisplayName(user.value))
 
   async function loadAuthConfig(force = false): Promise<boolean | null> {
     if (!force && registrationEnabled.value !== null) {
@@ -109,16 +117,30 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  async function updateProfile(payload: UpdateProfilePayload): Promise<User> {
+    const updated = await authService.updateMe(payload)
+    user.value = updated
+    return updated
+  }
+
+  async function changePassword(payload: ChangePasswordPayload): Promise<void> {
+    const tokens = await authService.changePassword(payload)
+    setTokens(tokens.access_token, tokens.refresh_token)
+  }
+
   return {
     user,
     initialized,
     loading,
     registrationEnabled,
     isAuthenticated,
+    displayName,
     initialize,
     loadAuthConfig,
     login,
     register,
     logout,
+    updateProfile,
+    changePassword,
   }
 })
