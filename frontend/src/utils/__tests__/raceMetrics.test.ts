@@ -87,6 +87,9 @@ describe('computeRaceMetrics', () => {
 
     const metrics = computeRaceMetrics(race, gps, hr)
 
+    assert.equal(metrics.hasStarted, true)
+    assert.equal(metrics.detectedStartIndex, 0)
+    assert.equal(metrics.detectedStartMs, 1_700_000_000_000)
     assert.equal(metrics.currentHeartRate, 170)
     assert.equal(metrics.averageHeartRate, 160)
     assert.ok(Math.abs(metrics.distanceCoveredKm - 5.0) <= 0.1)
@@ -114,8 +117,82 @@ describe('computeRaceMetrics', () => {
       route: createLinearRoute(5),
     }
     const finishedMetrics = computeRaceMetrics(finishedRace, gps, [])
+    assert.equal(finishedMetrics.hasStarted, true)
     assert.equal(finishedMetrics.projectedTotalMs, finishedMetrics.elapsedMs)
     assert.equal(finishedMetrics.projectedFinishAtMs, gps[gps.length - 1]![0])
+  })
+
+  it('reports pre-start state during stationary corral jitter and excludes pre-race waiting once started', () => {
+    const startMs = 1_700_000_000_000
+    const degPerM = 1 / 111_320
+    const race: Race = {
+      uid: 'corral-race',
+      slug: 'corral-race',
+      name: 'Corral 10K',
+      status: 'active',
+      route: createLinearRoute(10),
+    }
+
+    // 10 minutes of stationary jitter within ~6m of start
+    const preStartGps: GpsPoint[] = Array.from({ length: 20 }, (_, i) => [
+      startMs + i * 30_000,
+      52.0 + (i % 2 === 0 ? 2 : -2) * degPerM,
+      4.3,
+    ])
+    const preStartHr: HeartRatePoint[] = [
+      [startMs, 68],
+      [startMs + 300_000, 74],
+      [startMs + 540_000, 78],
+    ]
+
+    const preMetrics = computeRaceMetrics(race, preStartGps, preStartHr)
+    assert.equal(preMetrics.hasStarted, false)
+    assert.equal(preMetrics.detectedStartIndex, null)
+    assert.equal(preMetrics.detectedStartMs, null)
+    assert.equal(preMetrics.currentHeartRate, 78)
+    assert.equal(preMetrics.averageHeartRate, null)
+    assert.equal(preMetrics.distanceCoveredKm, 0)
+    assert.equal(preMetrics.progressPct, 0)
+    assert.equal(preMetrics.elapsedMs, null)
+    assert.equal(preMetrics.averagePaceSecPerKm, null)
+    assert.equal(preMetrics.projectedTotalMs, null)
+
+    const preMilestones = computeRaceMilestones(race, preStartGps, preMetrics)
+    assert.equal(preMilestones[0]?.kind, 'start')
+    assert.equal(preMilestones[0]?.status, 'upcoming')
+    assert.equal(preMilestones[0]?.clockTimeMs, null)
+
+    // Now athlete departs at t = 600s and runs 2 km at 5:00/km (300 s/km => 600s)
+    const raceDepartureMs = startMs + 600_000
+    const raceRunGps: GpsPoint[] = Array.from({ length: 40 }, (_, i) => {
+      const distKm = (i + 1) * 0.05
+      return [raceDepartureMs + Math.round(distKm * 300 * 1000), 52.0 + distKm * 1000 * degPerM, 4.3]
+    })
+    const raceHr: HeartRatePoint[] = [
+      ...preStartHr,
+      [raceDepartureMs + 150_000, 155],
+      [raceDepartureMs + 450_000, 165],
+    ]
+
+    const fullGps = [...preStartGps, ...raceRunGps]
+    const liveMetrics = computeRaceMetrics(race, fullGps, raceHr)
+
+    assert.equal(liveMetrics.hasStarted, true)
+    assert.equal(liveMetrics.detectedStartIndex, preStartGps.length - 1)
+    assert.equal(liveMetrics.detectedStartMs, preStartGps[preStartGps.length - 1]![0])
+    assert.equal(liveMetrics.averageHeartRate, 160)
+    assert.ok(Math.abs(liveMetrics.distanceCoveredKm - 2.0) <= 0.05)
+    assert.ok(liveMetrics.elapsedMs !== null && Math.abs(liveMetrics.elapsedMs - 630_000) <= 35_000)
+    assert.ok(
+      liveMetrics.averagePaceSecPerKm !== null &&
+        Math.abs(liveMetrics.averagePaceSecPerKm - 315) <= 20,
+    )
+
+    const liveMilestones = computeRaceMilestones(race, fullGps, liveMetrics)
+    assert.equal(liveMilestones[0]?.kind, 'start')
+    assert.equal(liveMilestones[0]?.status, 'reached')
+    assert.equal(liveMilestones[0]?.clockTimeMs, preStartGps[preStartGps.length - 1]![0])
+    assert.equal(liveMilestones[0]?.elapsedMs, 0)
   })
 })
 

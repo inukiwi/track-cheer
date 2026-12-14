@@ -31,8 +31,8 @@
         </m3e-icon-button>
         <m3e-heading level="1" size="small" variant="headline">{{ race.name }}</m3e-heading>
         <m3e-chip variant="outlined">
-          <m3e-icon slot="icon" :name="statusIcon(race.status)" />
-          {{ formatStatus(race.status) }}
+          <m3e-icon slot="icon" :name="statusIcon(race.status, metrics.hasStarted)" />
+          {{ formatStatus(race.status, metrics.hasStarted) }}
         </m3e-chip>
         <m3e-chip v-if="scheduledStartLabel" variant="outlined">
           <m3e-icon slot="icon" name="event" />
@@ -62,7 +62,13 @@
             {{ metrics.currentHeartRate !== null ? `${metrics.currentHeartRate} bpm` : '—' }}
           </div>
           <div class="kpi-subtext">
-            {{ metrics.averageHeartRate !== null ? `Avg ${metrics.averageHeartRate} bpm` : 'No HR data yet' }}
+            {{
+              metrics.averageHeartRate !== null
+                ? `Avg ${metrics.averageHeartRate} bpm`
+                : metrics.currentHeartRate !== null && !metrics.hasStarted
+                  ? 'Pre-race'
+                  : 'No HR data yet'
+            }}
           </div>
         </div>
       </m3e-card>
@@ -117,6 +123,7 @@
       <RaceMap
         :gps-points="gpsPoints"
         :planned-route="race.route"
+        :race-start-index="metrics.detectedStartIndex"
         :status="race.status"
       />
     </m3e-card>
@@ -238,6 +245,9 @@ const projectedFinishSubtitle = computed(() => {
     return metrics.value.projectedFinishAtMs !== null
       ? `Finished at ${formatClockTime(metrics.value.projectedFinishAtMs)}`
       : 'Completed'
+  }
+  if (!metrics.value.hasStarted) {
+    return metrics.value.plannedDistanceKm === null ? 'Needs GPX route' : 'Waiting for start'
   }
   if (metrics.value.projectedFinishAtMs !== null) {
     return `ETA ${formatClockTime(metrics.value.projectedFinishAtMs)}`
@@ -483,10 +493,10 @@ function goHome(): void {
   void router.push('/')
 }
 
-function statusIcon(status: RaceStatus): string {
+function statusIcon(status: RaceStatus, hasStarted: boolean): string {
   switch (status) {
     case 'active':
-      return 'directions_run'
+      return hasStarted ? 'directions_run' : 'schedule'
     case 'finished':
       return 'flag'
     case 'inactive':
@@ -495,10 +505,10 @@ function statusIcon(status: RaceStatus): string {
   }
 }
 
-function formatStatus(status: RaceStatus): string {
+function formatStatus(status: RaceStatus, hasStarted: boolean): string {
   switch (status) {
     case 'active':
-      return 'Live'
+      return hasStarted ? 'Live' : 'Waiting for start'
     case 'finished':
       return 'Finished'
     case 'inactive':

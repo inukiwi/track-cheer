@@ -60,7 +60,19 @@ export type RaceViewerEvent =
 
 export type ViewerConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
 
+export type RaceStartDetectionStrategy = 'route' | 'kinematic'
+
+export interface RaceStartDetection {
+  hasStarted: boolean
+  startIndex: number | null
+  startTimeMs: number | null
+  strategy: RaceStartDetectionStrategy | null
+}
+
 export interface RaceMetrics {
+  hasStarted: boolean
+  detectedStartIndex: number | null
+  detectedStartMs: number | null
   currentHeartRate: number | null
   averageHeartRate: number | null
   distanceCoveredKm: number

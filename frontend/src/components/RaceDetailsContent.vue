@@ -37,7 +37,13 @@
             {{ metrics.elapsedMs !== null ? formatDuration(metrics.elapsedMs) : '—' }}
           </div>
           <div class="summary-subtext">
-            {{ race.status === 'finished' ? 'Final duration' : 'Race clock' }}
+            {{
+              race.status === 'finished'
+                ? 'Final duration'
+                : metrics.hasStarted
+                  ? 'Race clock'
+                  : 'Waiting for start'
+            }}
           </div>
         </div>
       </div>
@@ -163,7 +169,7 @@ const scheduledStartDate = computed(() => parseScheduledStart(props.race.schedul
 const scheduledStartLabel = computed(() => formatScheduledStart(props.race.scheduled_start_at))
 const scheduledStartSubtext = computed(() => {
   if (!scheduledStartDate.value) return ''
-  if (props.race.status === 'inactive') {
+  if (props.race.status !== 'finished' && !props.metrics.hasStarted) {
     const countdown = formatCountdown(scheduledStartDate.value.getTime(), nowMs.value)
     if (countdown === 'Starting soon') return 'Starting soon'
     if (countdown) return `Starts ${countdown}`

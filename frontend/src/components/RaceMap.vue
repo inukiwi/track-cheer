@@ -65,6 +65,7 @@ const props = defineProps<{
   plannedRoute: RouteCoordinate[]
   gpsPoints: GpsPoint[]
   status: RaceStatus
+  raceStartIndex?: number | null
 }>()
 
 const LIGHT_STYLE =
@@ -162,8 +163,18 @@ function getPlannedGeoJson(): LineFeatureCollection {
   return buildLineFeatureCollection(coords)
 }
 
+function getTraveledPoints(): GpsPoint[] {
+  if (props.raceStartIndex === undefined) {
+    return props.gpsPoints
+  }
+  if (props.raceStartIndex === null) {
+    return []
+  }
+  return props.gpsPoints.slice(Math.max(0, props.raceStartIndex))
+}
+
 function getTraveledGeoJson(): LineFeatureCollection {
-  const coords: [number, number][] = props.gpsPoints.map((pt) => [pt[2], pt[1]])
+  const coords: [number, number][] = getTraveledPoints().map((pt) => [pt[2], pt[1]])
   return buildLineFeatureCollection(coords)
 }
 
@@ -340,8 +351,12 @@ function fitToBounds(): void {
   for (const pt of props.plannedRoute) {
     bounds.extend([pt.longitude, pt.latitude])
   }
-  for (const pt of props.gpsPoints) {
+  for (const pt of getTraveledPoints()) {
     bounds.extend([pt[2], pt[1]])
+  }
+  if (props.gpsPoints.length > 0) {
+    const latest = props.gpsPoints[props.gpsPoints.length - 1]!
+    bounds.extend([latest[2], latest[1]])
   }
 
   if (bounds.isEmpty()) return
@@ -479,6 +494,13 @@ watch(
       const latest = nextPoints[nextPoints.length - 1]!
       map.easeTo({ center: [latest[2], latest[1]], duration: 500 })
     }
+  },
+)
+
+watch(
+  () => props.raceStartIndex,
+  () => {
+    syncRouteLayers()
   },
 )
 
