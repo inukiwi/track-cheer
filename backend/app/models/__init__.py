@@ -2,5 +2,14 @@ from app.models.cheer import CheerMessage
 from app.models.race import Race, RaceStatus
 from app.models.refresh_token import RefreshToken
 from app.models.user import User
+from app.models.user_action_token import UserActionToken, UserActionTokenPurpose
 
-__all__ = ["CheerMessage", "Race", "RaceStatus", "RefreshToken", "User"]
+__all__ = [
+    "CheerMessage",
+    "Race",
+    "RaceStatus",
+    "RefreshToken",
+    "User",
+    "UserActionToken",
+    "UserActionTokenPurpose",
+]

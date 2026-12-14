@@ -48,11 +48,26 @@ def test_secret_key_validation_in_production_and_debug():
     assert prod_cfg.docs_enabled is False
 
 
-def test_allowed_origins_parsing():
+def test_allowed_origins_parsing(monkeypatch):
     cfg = Settings(
         **_base_settings_kwargs(allowed_origins="https://a.example.com, https://b.example.com")
     )
     assert cfg.allowed_origins == ["https://a.example.com", "https://b.example.com"]
+
+    monkeypatch.setenv("ALLOWED_ORIGINS", "")
+    assert Settings(**_base_settings_kwargs()).allowed_origins == []
+
+    monkeypatch.setenv("ALLOWED_ORIGINS", "https://a.example.com, https://b.example.com")
+    assert Settings(**_base_settings_kwargs()).allowed_origins == [
+        "https://a.example.com",
+        "https://b.example.com",
+    ]
+
+    monkeypatch.setenv("ALLOWED_ORIGINS", '["https://a.example.com", "https://b.example.com"]')
+    assert Settings(**_base_settings_kwargs()).allowed_origins == [
+        "https://a.example.com",
+        "https://b.example.com",
+    ]
 
 
 async def test_argon2_async_hash_and_verify():

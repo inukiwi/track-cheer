@@ -50,5 +50,7 @@ class UserResponse(BaseModel):
     display_name: str | None = None
     email: str
     is_active: bool
+    email_verified: bool = True
+    pending_email: str | None = None
 
     model_config = ConfigDict(from_attributes=True)

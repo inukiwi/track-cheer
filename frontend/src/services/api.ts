@@ -23,11 +23,27 @@ export function clearTokens(): void {
   localStorage.removeItem(REFRESH_TOKEN_KEY)
 }
 
+export class ApiError extends Error {
+  readonly status: number
+  readonly code?: string
+
+  constructor(message: string, status: number, code?: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+  }
+}
+
 export async function handleResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let errorMessage = `Request failed (${response.status})`
+    let errorCode: string | undefined
     try {
       const data = await response.json()
+      if (typeof data.code === 'string') {
+        errorCode = data.code
+      }
       if (typeof data.detail === 'string') {
         errorMessage = data.detail
       } else if (Array.isArray(data.detail)) {
@@ -38,7 +54,7 @@ export async function handleResponse<T>(response: Response): Promise<T> {
     } catch {
       // Fallback to status-based message when response body is not JSON
     }
-    throw new Error(errorMessage)
+    throw new ApiError(errorMessage, response.status, errorCode)
   }
 
   if (response.status === 204) {

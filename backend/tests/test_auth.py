@@ -18,9 +18,11 @@ from app.core.security import (
 )
 from app.crud import user as crud_user
 from app.lib import auth as auth_lib
+from app.lib import email as email_lib
 from app.main import app
 from app.models.refresh_token import RefreshToken
 from app.models.user import User
+from app.models.user_action_token import UserActionToken, UserActionTokenPurpose
 from app.schemas.user import UserCreate, UserUpdate
 
 
@@ -35,7 +37,12 @@ class _ScalarResult:
         return self._item
 
 
-def _make_user(is_active: bool = True, display_name: str | None = None) -> User:
+def _make_user(
+    is_active: bool = True,
+    display_name: str | None = None,
+    email_verified: bool = True,
+    pending_email: str | None = None,
+) -> User:
     return User(
         uid=uuid.uuid4(),
         username="Runner",
@@ -43,16 +50,19 @@ def _make_user(is_active: bool = True, display_name: str | None = None) -> User:
         email="runner@example.com",
         hashed_password=hash_password("CorrectPass123!"),
         is_active=is_active,
+        email_verified=email_verified,
+        pending_email=pending_email,
     )
 
 
 async def test_register_success_and_normalization(monkeypatch):
     captured = {}
 
-    async def fake_create_user(db, user_data):
+    async def fake_create_user(db, user_data, *, email_verified=True):
         captured["email"] = user_data.email
         captured["username"] = user_data.username
         captured["display_name"] = user_data.display_name
+        captured["email_verified"] = email_verified
         return User(
             uid=uuid.uuid4(),
             username=user_data.username,
@@ -60,6 +70,8 @@ async def test_register_success_and_normalization(monkeypatch):
             email=user_data.email,
             hashed_password="hashed",
             is_active=True,
+            email_verified=email_verified,
+            pending_email=None,
         )
 
     app.dependency_overrides[get_db_session] = lambda: AsyncMock()
@@ -380,15 +392,25 @@ async def test_logout_endpoint_returns_204(monkeypatch):
 async def test_auth_config_returns_allow_registration(monkeypatch):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         monkeypatch.setattr(settings, "allow_registration", True)
+        monkeypatch.setattr(settings, "email_enabled", False)
         enabled_resp = await client.get("/api/auth/config")
 
         monkeypatch.setattr(settings, "allow_registration", False)
+        monkeypatch.setattr(settings, "email_enabled", True)
         disabled_resp = await client.get("/api/auth/config")
 
     assert enabled_resp.status_code == 200
-    assert enabled_resp.json() == {"allow_registration": True}
+    assert enabled_resp.json() == {
+        "allow_registration": True,
+        "email_enabled": False,
+        "require_email_verification": False,
+    }
     assert disabled_resp.status_code == 200
-    assert disabled_resp.json() == {"allow_registration": False}
+    assert disabled_resp.json() == {
+        "allow_registration": False,
+        "email_enabled": True,
+        "require_email_verification": True,
+    }
 
 
 async def test_patch_me_updates_clears_and_validates_display_name(monkeypatch):
@@ -703,3 +725,428 @@ async def test_put_me_password_rejects_invalid_requests(monkeypatch):
             },
         )
         assert bad_token.status_code == 401
+
+
+async def test_register_with_email_enabled_sends_verification_and_cleans_up_on_failure(monkeypatch):
+    monkeypatch.setattr(settings, "email_enabled", True)
+    created_uid = uuid.uuid4()
+
+    async def fake_create_user(db, user_data, *, email_verified=True):
+        return User(
+            uid=created_uid,
+            username=user_data.username,
+            display_name=user_data.display_name,
+            email=user_data.email,
+            hashed_password="hashed",
+            is_active=True,
+            email_verified=email_verified,
+            pending_email=None,
+        )
+
+    issue_mock = AsyncMock(return_value="raw-verify-token")
+    send_mock = AsyncMock()
+    delete_mock = AsyncMock()
+    monkeypatch.setattr(crud_user, "create_user", fake_create_user)
+    monkeypatch.setattr(crud_user, "delete_unverified_user", delete_mock)
+    monkeypatch.setattr(auth_lib, "issue_action_token", issue_mock)
+    monkeypatch.setattr(email_lib, "send_verification_email", send_mock)
+    app.dependency_overrides[get_db_session] = lambda: AsyncMock()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        ok_resp = await client.post(
+            "/api/auth/register",
+            json={
+                "username": "Runner",
+                "display_name": "Jane",
+                "email": "runner@example.com",
+                "password": "StrongPassword123",
+            },
+        )
+        assert ok_resp.status_code == 201
+        assert ok_resp.json()["email_verified"] is False
+        send_mock.assert_awaited_once_with(
+            to_email="runner@example.com",
+            recipient_name="Jane",
+            token="raw-verify-token",
+        )
+        delete_mock.assert_not_awaited()
+
+        monkeypatch.setattr(
+            email_lib,
+            "send_verification_email",
+            AsyncMock(side_effect=email_lib.EmailDeliveryError("smtp down")),
+        )
+        fail_resp = await client.post(
+            "/api/auth/register",
+            json={
+                "username": "Runner2",
+                "email": "runner2@example.com",
+                "password": "StrongPassword123",
+            },
+        )
+        assert fail_resp.status_code == 503
+        assert fail_resp.json()["code"] == "EMAIL_DELIVERY_FAILED"
+        delete_mock.assert_awaited_once()
+
+
+async def test_login_requires_verified_email_only_after_password_check(monkeypatch):
+    monkeypatch.setattr(settings, "email_enabled", True)
+    unverified_user = _make_user(is_active=True, email_verified=False)
+    verified_user = _make_user(is_active=True, email_verified=True)
+
+    fake_db = AsyncMock()
+    fake_db.add = lambda obj: None
+    fake_db.commit = AsyncMock()
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        fake_db.execute = AsyncMock(return_value=_ScalarResult(unverified_user))
+        wrong_pw = await client.post(
+            "/api/auth/login",
+            json={"email": "runner@example.com", "password": "WrongPassword!"},
+        )
+        assert wrong_pw.status_code == 401
+        assert wrong_pw.json()["code"] == "INVALID_LOGIN"
+
+        right_pw_unverified = await client.post(
+            "/api/auth/login",
+            json={"email": "runner@example.com", "password": "CorrectPass123!"},
+        )
+        assert right_pw_unverified.status_code == 403
+        assert right_pw_unverified.json()["code"] == "EMAIL_NOT_VERIFIED"
+
+        fake_db.execute = AsyncMock(return_value=_ScalarResult(verified_user))
+        right_pw_verified = await client.post(
+            "/api/auth/login",
+            json={"email": "runner@example.com", "password": "CorrectPass123!"},
+        )
+        assert right_pw_verified.status_code == 200
+        assert right_pw_verified.json()["access_token"]
+
+
+async def test_unverified_user_rejected_by_get_current_user_and_refresh_when_email_enabled(
+    monkeypatch,
+):
+    monkeypatch.setattr(settings, "email_enabled", True)
+    unverified = _make_user(is_active=True, email_verified=False)
+    monkeypatch.setattr("app.api.deps.get_user_by_id", AsyncMock(return_value=unverified))
+    monkeypatch.setattr(crud_user, "get_user_by_id", AsyncMock(return_value=unverified))
+    app.dependency_overrides[get_db_session] = lambda: AsyncMock()
+
+    access_jwt = create_access_token({"sub": str(unverified.uid)})
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        me_resp = await client.get("/api/user/me", headers={"Authorization": f"Bearer {access_jwt}"})
+    assert me_resp.status_code == 401
+
+    raw_refresh, exp = create_refresh_token({"sub": str(unverified.uid)})
+    stored = RefreshToken(
+        id=uuid.uuid4(),
+        user_uid=unverified.uid,
+        token_hash=hash_token(raw_refresh),
+        expires_at=exp,
+        revoked_at=None,
+    )
+    fake_db = AsyncMock()
+    fake_db.execute = AsyncMock(return_value=_ScalarResult(stored))
+    assert await auth_lib.rotate_refresh_token(fake_db, raw_refresh) is None
+    assert stored.revoked_at is not None
+
+
+async def test_verify_email_for_registration_and_email_change_and_edge_cases(monkeypatch):
+    user = _make_user(is_active=True, email_verified=False)
+    now = datetime.now(UTC)
+
+    verify_token = UserActionToken(
+        id=uuid.uuid4(),
+        user_uid=user.uid,
+        purpose=UserActionTokenPurpose.EMAIL_VERIFICATION.value,
+        target_email=user.email,
+        token_hash=hash_token("verify-tok"),
+        expires_at=now + timedelta(hours=1),
+        created_at=now,
+        used_at=None,
+    )
+
+    fake_db = AsyncMock()
+    fake_db.commit = AsyncMock()
+    fake_db.rollback = AsyncMock()
+    monkeypatch.setattr(crud_user, "get_user_by_id", AsyncMock(return_value=user))
+    monkeypatch.setattr(crud_user, "get_user_by_email", AsyncMock(return_value=None))
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        fake_db.execute = AsyncMock(side_effect=[_ScalarResult(verify_token), AsyncMock()])
+        ok_verify = await client.post("/api/auth/verify-email", json={"token": "verify-tok"})
+        assert ok_verify.status_code == 200
+        assert ok_verify.json()["purpose"] == "email_verification"
+        assert user.email_verified is True
+        assert verify_token.used_at is not None
+
+        # Replay of already-used token rejected
+        fake_db.execute = AsyncMock(return_value=_ScalarResult(verify_token))
+        replay = await client.post("/api/auth/verify-email", json={"token": "verify-tok"})
+        assert replay.status_code == 400
+        assert replay.json()["code"] == "INVALID_VERIFICATION_TOKEN"
+
+        # Expired token rejected
+        expired_token = UserActionToken(
+            id=uuid.uuid4(),
+            user_uid=user.uid,
+            purpose=UserActionTokenPurpose.EMAIL_VERIFICATION.value,
+            target_email=user.email,
+            token_hash=hash_token("expired-tok"),
+            expires_at=now - timedelta(minutes=1),
+            created_at=now - timedelta(hours=2),
+            used_at=None,
+        )
+        fake_db.execute = AsyncMock(return_value=_ScalarResult(expired_token))
+        expired = await client.post("/api/auth/verify-email", json={"token": "expired-tok"})
+        assert expired.status_code == 400
+        assert expired.json()["code"] == "INVALID_VERIFICATION_TOKEN"
+
+        # Email change verification succeeds
+        user.pending_email = "new@example.com"
+        change_token = UserActionToken(
+            id=uuid.uuid4(),
+            user_uid=user.uid,
+            purpose=UserActionTokenPurpose.EMAIL_CHANGE.value,
+            target_email="new@example.com",
+            token_hash=hash_token("change-tok"),
+            expires_at=now + timedelta(hours=1),
+            created_at=now,
+            used_at=None,
+        )
+        fake_db.execute = AsyncMock(side_effect=[_ScalarResult(change_token), AsyncMock()])
+        ok_change = await client.post("/api/auth/verify-email", json={"token": "change-tok"})
+        assert ok_change.status_code == 200
+        assert ok_change.json()["purpose"] == "email_change"
+        assert ok_change.json()["email"] == "new@example.com"
+        assert user.email == "new@example.com"
+        assert user.pending_email is None
+
+        # Email conflict on email change returns 409
+        other_user = _make_user(is_active=True, email_verified=True)
+        other_user.email = "taken@example.com"
+        user.pending_email = "taken@example.com"
+        conflict_token = UserActionToken(
+            id=uuid.uuid4(),
+            user_uid=user.uid,
+            purpose=UserActionTokenPurpose.EMAIL_CHANGE.value,
+            target_email="taken@example.com",
+            token_hash=hash_token("conflict-tok"),
+            expires_at=now + timedelta(hours=1),
+            created_at=now,
+            used_at=None,
+        )
+        monkeypatch.setattr(crud_user, "get_user_by_email", AsyncMock(return_value=other_user))
+        fake_db.execute = AsyncMock(return_value=_ScalarResult(conflict_token))
+        conflict_resp = await client.post("/api/auth/verify-email", json={"token": "conflict-tok"})
+        assert conflict_resp.status_code == 409
+        assert conflict_resp.json()["code"] == "EMAIL_ALREADY_EXISTS"
+
+
+async def test_resend_verification_anti_enumeration_and_cooldown(monkeypatch):
+    app.dependency_overrides[get_db_session] = lambda: AsyncMock()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        monkeypatch.setattr(settings, "email_enabled", False)
+        disabled = await client.post(
+            "/api/auth/resend-verification",
+            json={"email": "runner@example.com"},
+        )
+        assert disabled.status_code == 400
+        assert disabled.json()["code"] == "EMAIL_DISABLED"
+
+        monkeypatch.setattr(settings, "email_enabled", True)
+        unverified = _make_user(is_active=True, email_verified=False)
+        send_mock = AsyncMock()
+        monkeypatch.setattr(email_lib, "send_verification_email", send_mock)
+
+        # Unknown user still gets 200 without sending email
+        monkeypatch.setattr(crud_user, "get_user_by_email", AsyncMock(return_value=None))
+        unknown_resp = await client.post(
+            "/api/auth/resend-verification",
+            json={"email": "missing@example.com"},
+        )
+        assert unknown_resp.status_code == 200
+        send_mock.assert_not_awaited()
+
+        # Unverified user: first call sends, second call within cooldown suppressed
+        monkeypatch.setattr(crud_user, "get_user_by_email", AsyncMock(return_value=unverified))
+        monkeypatch.setattr(
+            auth_lib,
+            "issue_action_token",
+            AsyncMock(side_effect=["tok-1", None]),
+        )
+        r1 = await client.post(
+            "/api/auth/resend-verification",
+            json={"email": "runner@example.com"},
+        )
+        r2 = await client.post(
+            "/api/auth/resend-verification",
+            json={"email": "runner@example.com"},
+        )
+        assert r1.status_code == 200
+        assert r2.status_code == 200
+        assert r1.json() == r2.json()
+        send_mock.assert_awaited_once()
+
+
+async def test_patch_me_pending_email_resend_and_cancel_when_email_enabled(monkeypatch):
+    monkeypatch.setattr(settings, "email_enabled", True)
+    user = _make_user(is_active=True, email_verified=True)
+    fake_db = AsyncMock()
+    fake_db.add = lambda obj: None
+    fake_db.execute = AsyncMock()
+    fake_db.commit = AsyncMock()
+    fake_db.refresh = AsyncMock()
+
+    monkeypatch.setattr("app.api.deps.get_user_by_id", AsyncMock(return_value=user))
+    monkeypatch.setattr(crud_user, "get_user_by_email", AsyncMock(return_value=None))
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+
+    access_jwt = create_access_token({"sub": str(user.uid)})
+    headers = {"Authorization": f"Bearer {access_jwt}"}
+
+    send_change_mock = AsyncMock()
+    monkeypatch.setattr(email_lib, "send_email_change_verification_email", send_change_mock)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.patch(
+            "/api/user/me",
+            headers=headers,
+            json={
+                "email": "  New@Example.COM  ",
+                "current_password": "CorrectPass123!",
+            },
+        )
+        assert resp.status_code == 200
+        assert resp.json()["email"] == "runner@example.com"
+        assert resp.json()["pending_email"] == "new@example.com"
+        assert user.pending_email == "new@example.com"
+        send_change_mock.assert_awaited_once()
+
+        # Resend cooldown 429 vs success
+        monkeypatch.setattr(auth_lib, "resend_email_change", AsyncMock(return_value="resend-tok"))
+        resend_ok = await client.post("/api/user/me/resend-email-change", headers=headers)
+        assert resend_ok.status_code == 200
+
+        monkeypatch.setattr(auth_lib, "resend_email_change", AsyncMock(return_value=None))
+        resend_cooldown = await client.post("/api/user/me/resend-email-change", headers=headers)
+        assert resend_cooldown.status_code == 429
+
+        # Cancel pending email
+        cancel_resp = await client.delete("/api/user/me/pending-email", headers=headers)
+        assert cancel_resp.status_code == 200
+        assert cancel_resp.json()["pending_email"] is None
+        assert user.pending_email is None
+
+        # SMTP failure reverts pending_email
+        user.pending_email = "old-pending@example.com"
+        monkeypatch.setattr(
+            email_lib,
+            "send_email_change_verification_email",
+            AsyncMock(side_effect=email_lib.EmailDeliveryError("smtp down")),
+        )
+        fail_resp = await client.patch(
+            "/api/user/me",
+            headers=headers,
+            json={
+                "email": "broken@example.com",
+                "current_password": "CorrectPass123!",
+            },
+        )
+        assert fail_resp.status_code == 503
+        assert fail_resp.json()["code"] == "EMAIL_DELIVERY_FAILED"
+        assert user.pending_email == "old-pending@example.com"
+
+
+async def test_forgot_password_and_reset_password_flow(monkeypatch):
+    user = _make_user(is_active=True, email_verified=False)
+    now = datetime.now(UTC)
+    fake_db = AsyncMock()
+    fake_db.commit = AsyncMock()
+    app.dependency_overrides[get_db_session] = lambda: fake_db
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        monkeypatch.setattr(settings, "email_enabled", False)
+        disabled = await client.post(
+            "/api/auth/forgot-password",
+            json={"email": "runner@example.com"},
+        )
+        assert disabled.status_code == 400
+        assert disabled.json()["code"] == "EMAIL_DISABLED"
+
+        monkeypatch.setattr(settings, "email_enabled", True)
+        send_reset_mock = AsyncMock()
+        monkeypatch.setattr(email_lib, "send_password_reset_email", send_reset_mock)
+        monkeypatch.setattr(crud_user, "get_user_by_email", AsyncMock(return_value=user))
+        monkeypatch.setattr(
+            auth_lib,
+            "issue_action_token",
+            AsyncMock(side_effect=["reset-tok", None]),
+        )
+
+        f1 = await client.post("/api/auth/forgot-password", json={"email": "runner@example.com"})
+        f2 = await client.post("/api/auth/forgot-password", json={"email": "runner@example.com"})
+        assert f1.status_code == 200
+        assert f2.status_code == 200
+        send_reset_mock.assert_awaited_once()
+
+        # Reset password consumes token, verifies matching email, updates hash, revokes refresh tokens
+        reset_token = UserActionToken(
+            id=uuid.uuid4(),
+            user_uid=user.uid,
+            purpose=UserActionTokenPurpose.PASSWORD_RESET.value,
+            target_email=user.email,
+            token_hash=hash_token("reset-tok"),
+            expires_at=now + timedelta(minutes=30),
+            created_at=now,
+            used_at=None,
+        )
+        monkeypatch.setattr(crud_user, "get_user_by_id", AsyncMock(return_value=user))
+        fake_db.execute = AsyncMock(
+            side_effect=[_ScalarResult(reset_token), AsyncMock(), AsyncMock()]
+        )
+        reset_resp = await client.post(
+            "/api/auth/reset-password",
+            json={"token": "reset-tok", "new_password": "BrandNewPassword789!"},
+        )
+        assert reset_resp.status_code == 200
+        assert verify_password("BrandNewPassword789!", user.hashed_password)
+        assert user.email_verified is True
+        assert reset_token.used_at is not None
+        assert fake_db.execute.await_count == 3
+
+        # Replaying used reset token rejected
+        fake_db.execute = AsyncMock(return_value=_ScalarResult(reset_token))
+        replay_resp = await client.post(
+            "/api/auth/reset-password",
+            json={"token": "reset-tok", "new_password": "AnotherPassword999!"},
+        )
+        assert replay_resp.status_code == 400
+        assert replay_resp.json()["code"] == "INVALID_RESET_TOKEN"
+
+        # Wrong-purpose token rejected by reset-password
+        fake_db.execute = AsyncMock(return_value=_ScalarResult(None))
+        wrong_purpose = await client.post(
+            "/api/auth/reset-password",
+            json={"token": "verify-only-tok", "new_password": "AnotherPassword999!"},
+        )
+        assert wrong_purpose.status_code == 400
+        assert wrong_purpose.json()["code"] == "INVALID_RESET_TOKEN"
+
+
+async def test_delete_expired_action_tokens():
+    class _RowCountResult:
+        def __init__(self, count: int):
+            self.rowcount = count
+
+    fake_db = AsyncMock()
+    fake_db.execute = AsyncMock(return_value=_RowCountResult(4))
+    fake_db.commit = AsyncMock()
+
+    deleted = await auth_lib.delete_expired_action_tokens(fake_db, retention_days=7)
+    assert deleted == 4
+    fake_db.execute.assert_awaited_once()
+    fake_db.commit.assert_awaited_once()

@@ -79,7 +79,7 @@
               id="profile-email"
               v-model.trim="email"
               autocomplete="email"
-              :disabled="submitting"
+              :disabled="submitting || pendingEmailAction"
               maxlength="254"
               required
               type="email"
@@ -87,6 +87,33 @@
             >
             <span slot="error">{{ emailError }}</span>
           </m3e-form-field>
+
+          <m3e-callout v-if="authStore.user?.pending_email" variant="secondary">
+            <m3e-icon slot="icon" name="mark_email_unread" />
+            <span slot="label">Pending email verification</span>
+            <span>
+              We sent a verification link to <strong>{{ authStore.user.pending_email }}</strong>.
+              Your current email remains active until verified.
+            </span>
+            <div class="pending-email-actions">
+              <m3e-button
+                :disabled="submitting || pendingEmailAction"
+                type="button"
+                variant="tonal"
+                @click="handleResendEmailChange"
+              >
+                Resend
+              </m3e-button>
+              <m3e-button
+                :disabled="submitting || pendingEmailAction"
+                type="button"
+                variant="text"
+                @click="handleCancelPendingEmail"
+              >
+                Cancel
+              </m3e-button>
+            </div>
+          </m3e-callout>
 
           <template v-if="emailChanged">
             <m3e-divider class="field-group-divider" />
@@ -102,7 +129,7 @@
                 id="profile-email-current-password"
                 v-model="emailCurrentPassword"
                 autocomplete="current-password"
-                :disabled="submitting"
+                :disabled="submitting || pendingEmailAction"
                 maxlength="128"
                 required
                 :type="showEmailCurrentPassword ? 'text' : 'password'"
@@ -111,13 +138,13 @@
               <m3e-icon-button
                 slot="suffix"
                 :aria-label="showEmailCurrentPassword ? 'Hide password' : 'Show password'"
-                :disabled="submitting"
+                :disabled="submitting || pendingEmailAction"
                 type="button"
                 @click="showEmailCurrentPassword = !showEmailCurrentPassword"
               >
                 <m3e-icon :name="showEmailCurrentPassword ? 'visibility_off' : 'visibility'" />
               </m3e-icon-button>
-              <span slot="hint">Required to confirm your new email address</span>
+              <span slot="hint">{{ emailPasswordHint }}</span>
               <span slot="error">Please enter your current password</span>
             </m3e-form-field>
           </template>
@@ -285,10 +312,17 @@ const showConfirmNewPassword = ref(false)
 const confirmPasswordError = ref('')
 
 const submitting = ref(false)
+const pendingEmailAction = ref(false)
 const errorMessage = ref('')
 
 const normalizedDisplayName = computed(() => displayName.value.trim() || null)
 const normalizedEmail = computed(() => email.value.trim().toLowerCase())
+
+const emailPasswordHint = computed(() =>
+  authStore.emailEnabled
+    ? 'Required to request an email change (a verification link will be sent to the new address)'
+    : 'Required to confirm your new email address',
+)
 
 const emailError = computed(() =>
   normalizedEmail.value ? 'Please enter a valid email address' : 'Please enter your email address',
@@ -358,6 +392,7 @@ function resetFields(initialDisplayName = '', initialEmail = ''): void {
   confirmPasswordError.value = ''
   errorMessage.value = ''
   submitting.value = false
+  pendingEmailAction.value = false
 }
 
 async function syncProfileFieldStates(): Promise<void> {
@@ -368,6 +403,7 @@ async function syncProfileFieldStates(): Promise<void> {
 }
 
 async function open(): Promise<void> {
+  void authStore.loadAuthConfig().catch(() => {})
   resetFields(authStore.user?.display_name ?? '', authStore.user?.email ?? '')
   await dialogRef.value?.show()
   await syncProfileFieldStates()
@@ -445,13 +481,45 @@ async function handleProfileSubmit(): Promise<void> {
   errorMessage.value = ''
 
   try {
-    await authStore.updateProfile(payload)
+    const updated = await authStore.updateProfile(payload)
     await dialogRef.value?.hide('saved')
-    M3eSnackbar.open('Profile updated', { duration: 3500 })
+    if (emailChanged.value && updated.pending_email) {
+      M3eSnackbar.open(`Verification link sent to ${updated.pending_email}`, { duration: 4500 })
+    } else {
+      M3eSnackbar.open('Profile updated', { duration: 3500 })
+    }
   } catch (err) {
     errorMessage.value = err instanceof Error ? err.message : 'Unable to update profile'
   } finally {
     submitting.value = false
+  }
+}
+
+async function handleResendEmailChange(): Promise<void> {
+  if (pendingEmailAction.value || submitting.value) return
+  pendingEmailAction.value = true
+  errorMessage.value = ''
+  try {
+    const res = await authStore.resendEmailChange()
+    M3eSnackbar.open(res.detail, { duration: 3500 })
+  } catch (err) {
+    errorMessage.value = err instanceof Error ? err.message : 'Unable to resend verification email'
+  } finally {
+    pendingEmailAction.value = false
+  }
+}
+
+async function handleCancelPendingEmail(): Promise<void> {
+  if (pendingEmailAction.value || submitting.value) return
+  pendingEmailAction.value = true
+  errorMessage.value = ''
+  try {
+    await authStore.cancelPendingEmail()
+    M3eSnackbar.open('Pending email change canceled', { duration: 3500 })
+  } catch (err) {
+    errorMessage.value = err instanceof Error ? err.message : 'Unable to cancel pending email change'
+  } finally {
+    pendingEmailAction.value = false
   }
 }
 
@@ -561,6 +629,13 @@ defineExpose({ open, close })
   display: flex;
   justify-content: flex-end;
   gap: 0.5rem;
+}
+
+.pending-email-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
 }
 
 .info-tooltip {

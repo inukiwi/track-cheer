@@ -46,6 +46,42 @@
         </m3e-button>
       </div>
 
+      <div v-else-if="verificationEmail" slot="content" class="register-form">
+        <m3e-callout variant="secondary">
+          <m3e-icon slot="icon" name="mark_email_unread" />
+          <span slot="label">Check your email</span>
+          We sent a verification link to <strong>{{ verificationEmail }}</strong>. Please click the
+          link in that email before signing in.
+        </m3e-callout>
+
+        <p v-if="resendMessage" class="info-banner" role="status">
+          {{ resendMessage }}
+        </p>
+
+        <p v-if="errorMessage" class="error-banner" role="alert">
+          {{ errorMessage }}
+        </p>
+
+        <m3e-button
+          class="submit-button"
+          :disabled="resending"
+          type="button"
+          variant="tonal"
+          @click="handleResendVerification"
+        >
+          {{ resending ? 'Sending…' : 'Resend verification email' }}
+        </m3e-button>
+
+        <m3e-button
+          class="submit-button"
+          type="button"
+          variant="filled"
+          @click="goToLogin"
+        >
+          Back to sign in
+        </m3e-button>
+      </div>
+
       <form v-else ref="formRef" slot="content" class="register-form" @submit.prevent="handleSubmit">
         <m3e-form-field
           class="register-form-field"
@@ -194,6 +230,7 @@ import type { RouteLocationRaw } from 'vue-router'
 import { M3eSnackbar } from '@m3e/web/snackbar'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { authService } from '@/services/auth'
 import { useAuthStore } from '@/stores/auth'
 import { MAX_DISPLAY_NAME_LENGTH } from '@/types/auth'
 import {
@@ -222,6 +259,9 @@ const submitting = ref(false)
 const errorMessage = ref('')
 const checkingConfig = ref(authStore.registrationEnabled === null)
 const configError = ref('')
+const verificationEmail = ref('')
+const resending = ref(false)
+const resendMessage = ref('')
 
 const loginLink = computed<RouteLocationRaw>(() => ({
   name: 'login',
@@ -307,14 +347,16 @@ async function handleSubmit(): Promise<void> {
   confirmPasswordError.value = ''
   submitting.value = true
   try {
-    const loggedIn = await authStore.register({
+    const result = await authStore.register({
       username: normalizeUsername(username.value),
       display_name: displayName.value || null,
       email: email.value,
       password: password.value,
     })
-    if (loggedIn) {
+    if (result === 'logged_in') {
       await router.push(getSafeRedirectTarget())
+    } else if (result === 'verification_required') {
+      verificationEmail.value = email.value.trim().toLowerCase()
     } else {
       M3eSnackbar.open('Account created. Please sign in.', { duration: 4000 })
       await router.push(loginLink.value)
@@ -323,6 +365,21 @@ async function handleSubmit(): Promise<void> {
     errorMessage.value = err instanceof Error ? err.message : 'Unable to create account'
   } finally {
     submitting.value = false
+  }
+}
+
+async function handleResendVerification(): Promise<void> {
+  if (!verificationEmail.value || resending.value) return
+  resending.value = true
+  errorMessage.value = ''
+  resendMessage.value = ''
+  try {
+    const response = await authService.resendVerification(verificationEmail.value)
+    resendMessage.value = response.detail
+  } catch (err) {
+    errorMessage.value = err instanceof Error ? err.message : 'Unable to resend verification email'
+  } finally {
+    resending.value = false
   }
 }
 </script>
@@ -375,6 +432,15 @@ async function handleSubmit(): Promise<void> {
   border-radius: var(--md-sys-shape-corner-small);
   background-color: var(--md-sys-color-error-container);
   color: var(--md-sys-color-on-error-container);
+  font-size: var(--md-sys-typescale-body-medium-font-size);
+}
+
+.info-banner {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-radius: var(--md-sys-shape-corner-small);
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
   font-size: var(--md-sys-typescale-body-medium-font-size);
 }
 

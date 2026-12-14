@@ -18,6 +18,7 @@ os.environ["SECRET_KEY"] = "test-secret-key-at-least-32-characters-long"
 os.environ["DEBUG"] = "false"
 os.environ["ENABLE_DOCS"] = "false"
 os.environ["ALLOW_REGISTRATION"] = "true"
+os.environ["EMAIL_ENABLED"] = "false"
 os.environ["RATE_LIMIT_ENABLED"] = "true"
 os.environ["UPLOAD_DIR"] = _TEST_UPLOAD_DIR
 

@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.crud import race as crud_race
-from app.lib.auth import delete_expired_refresh_tokens
+from app.lib.auth import delete_expired_action_tokens, delete_expired_refresh_tokens
 from app.lib.telemetry import build_status_event
 from app.lib.viewer_hub import viewer_hub
 
@@ -44,9 +44,12 @@ async def run_maintenance_loop() -> None:
                 now_mono = time.monotonic()
                 if (now_mono - last_token_prune) >= _TOKEN_PRUNE_INTERVAL_SECONDS:
                     pruned = await delete_expired_refresh_tokens(db)
+                    pruned_action = await delete_expired_action_tokens(db)
                     last_token_prune = now_mono
                     if pruned:
                         logger.info("Pruned %d expired refresh token(s).", pruned)
+                    if pruned_action:
+                        logger.info("Pruned %d expired action token(s).", pruned_action)
         except asyncio.CancelledError:
             break
         except Exception:

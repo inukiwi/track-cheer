@@ -1,5 +1,6 @@
 import type {
   ChangePasswordPayload,
+  MessageResponse,
   TokenPair,
   UpdateProfilePayload,
   User,
@@ -40,6 +41,18 @@ export const userService = {
         current_password: payload.current_password,
         new_password: payload.new_password,
       }),
+    })
+  },
+
+  async resendEmailChange(): Promise<MessageResponse> {
+    return authFetch<MessageResponse>(`${BASE_URL}/me/resend-email-change`, {
+      method: 'POST',
+    })
+  },
+
+  async cancelPendingEmail(): Promise<User> {
+    return authFetch<User>(`${BASE_URL}/me/pending-email`, {
+      method: 'DELETE',
     })
   },
 }

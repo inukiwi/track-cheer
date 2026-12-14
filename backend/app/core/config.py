@@ -1,10 +1,14 @@
+import json
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
+from urllib.parse import urlparse
 
 from pydantic import Field, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy.engine import URL
+
+from app.lib.validators import normalize_email
 
 
 def _get_project_version() -> str:
@@ -29,6 +33,7 @@ class Settings(BaseSettings):
     """
 
     app_name: str = "Track & Cheer API"
+    app_base_url: str = "http://localhost"
     app_version: str = _get_project_version()
     debug: bool = False
     enable_docs: bool | None = None
@@ -49,7 +54,20 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = Field(default=30, ge=1)
     refresh_token_expire_days: int = Field(default=30, ge=1)
     allow_registration: bool = True
-    allowed_origins: list[str] = Field(default_factory=list)
+    allowed_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
+
+    email_enabled: bool = False
+    email_from_address: str = ""
+    email_from_name: str = "Track & Cheer"
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_validate_certs: bool = True
+    smtp_timeout_seconds: float = Field(default=10.0, gt=0)
+    email_verification_token_expire_hours: int = Field(default=24, ge=1)
+    password_reset_token_expire_minutes: int = Field(default=60, ge=5)
 
     telemetry_timeout_seconds: int = Field(default=15 * 60, ge=10)
     max_telemetry_batch_size: int = Field(default=5_000, ge=1)
@@ -68,6 +86,8 @@ class Settings(BaseSettings):
     rate_limit_enabled: bool = True
     rate_limit_auth_requests: int = Field(default=10, ge=1)
     rate_limit_auth_window_seconds: int = Field(default=60, ge=1)
+    rate_limit_email_requests: int = Field(default=5, ge=1)
+    rate_limit_email_window_seconds: int = Field(default=300, ge=1)
     rate_limit_cheer_requests: int = Field(default=20, ge=1)
     rate_limit_cheer_window_seconds: int = Field(default=60, ge=1)
     rate_limit_ws_requests: int = Field(default=30, ge=1)
@@ -81,13 +101,28 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    @field_validator("smtp_security", mode="before")
+    @classmethod
+    def normalize_smtp_security(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
+
     @field_validator("allowed_origins", mode="before")
     @classmethod
     def parse_allowed_origins(cls, value: Any) -> list[str]:
-        if value is None or value == "":
+        if value is None:
             return []
         if isinstance(value, str):
-            return [origin.strip() for origin in value.split(",") if origin.strip()]
+            stripped = value.strip()
+            if not stripped:
+                return []
+            if stripped.startswith("["):
+                parsed = json.loads(stripped)
+                if not isinstance(parsed, list):
+                    raise ValueError("allowed_origins JSON value must be a list")
+                return [str(origin).strip() for origin in parsed if str(origin).strip()]
+            return [origin.strip() for origin in stripped.split(",") if origin.strip()]
         if isinstance(value, list):
             return [str(origin).strip() for origin in value if str(origin).strip()]
         raise ValueError("allowed_origins must be a list or comma-separated string")
@@ -98,6 +133,41 @@ class Settings(BaseSettings):
             raise ValueError("SECRET_KEY must not be empty")
         if not self.debug and len(self.secret_key) < 32:
             raise ValueError("SECRET_KEY must be at least 32 characters when DEBUG is false")
+        return self
+
+    @model_validator(mode="after")
+    def validate_email_settings(self) -> "Settings":
+        self.app_base_url = self.app_base_url.strip().rstrip("/")
+        self.smtp_host = self.smtp_host.strip()
+        self.smtp_username = self.smtp_username.strip()
+        self.email_from_address = self.email_from_address.strip()
+        self.email_from_name = self.email_from_name.strip()
+
+        for field_name, value in (
+            ("EMAIL_FROM_NAME", self.email_from_name),
+            ("EMAIL_FROM_ADDRESS", self.email_from_address),
+            ("SMTP_HOST", self.smtp_host),
+        ):
+            if "\r" in value or "\n" in value:
+                raise ValueError(f"{field_name} must not contain newline characters")
+
+        if self.smtp_password and not self.smtp_username:
+            raise ValueError("SMTP_USERNAME must be set when SMTP_PASSWORD is provided")
+
+        if self.email_enabled:
+            if not self.app_base_url:
+                raise ValueError("APP_BASE_URL must be set when EMAIL_ENABLED is true")
+            parsed_url = urlparse(self.app_base_url)
+            if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+                raise ValueError("APP_BASE_URL must be a valid http(s) URL with a hostname")
+
+            if not self.email_from_address:
+                raise ValueError("EMAIL_FROM_ADDRESS must be set when EMAIL_ENABLED is true")
+            self.email_from_address = normalize_email(self.email_from_address)
+
+            if not self.smtp_host:
+                raise ValueError("SMTP_HOST must be set when EMAIL_ENABLED is true")
+
         return self
 
     @property

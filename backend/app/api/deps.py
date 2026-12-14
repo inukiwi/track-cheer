@@ -6,6 +6,7 @@ from fastapi import Depends, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_db_session
 from app.core.errors import AppError
 from app.core.rate_limit import require_rate_limit
@@ -21,6 +22,9 @@ AsyncSessionDependency = Annotated[AsyncSession, Depends(get_db_session)]
 
 auth_rate_limit = Depends(
     require_rate_limit("auth", "rate_limit_auth_requests", "rate_limit_auth_window_seconds")
+)
+email_rate_limit = Depends(
+    require_rate_limit("email", "rate_limit_email_requests", "rate_limit_email_window_seconds")
 )
 
 
@@ -45,7 +49,11 @@ async def get_current_user(
         raise credentials_exception from exc
 
     user = await get_user_by_id(db, user_uuid)
-    if user is None or not user.is_active:
+    if (
+        user is None
+        or not user.is_active
+        or (settings.email_enabled and not user.email_verified)
+    ):
         raise credentials_exception
     return user
 

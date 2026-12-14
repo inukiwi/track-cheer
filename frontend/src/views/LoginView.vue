@@ -44,6 +44,21 @@
         </p>
 
         <m3e-button
+          v-if="showResendVerification"
+          class="submit-button"
+          :disabled="resendingVerification"
+          type="button"
+          variant="tonal"
+          @click="handleResendVerification"
+        >
+          {{ resendingVerification ? 'Sending…' : 'Resend verification email' }}
+        </m3e-button>
+
+        <p v-if="resendMessage" class="info-banner" role="status">
+          {{ resendMessage }}
+        </p>
+
+        <m3e-button
           class="submit-button"
           :disabled="submitting"
           type="button"
@@ -52,6 +67,12 @@
         >
           {{ submitting ? 'Signing in…' : 'Sign in' }}
         </m3e-button>
+
+        <p v-if="authStore.emailEnabled === true" class="auth-footer">
+          <router-link class="auth-link" :to="{ name: 'forgot-password' }">
+            Forgot password?
+          </router-link>
+        </p>
 
         <p v-if="authStore.registrationEnabled === true" class="auth-footer">
           Don't have an account?
@@ -66,6 +87,8 @@
 import type { RouteLocationRaw } from 'vue-router'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ApiError } from '@/services/api'
+import { authService } from '@/services/auth'
 import { useAuthStore } from '@/stores/auth'
 
 const authStore = useAuthStore()
@@ -78,6 +101,9 @@ const password = ref('')
 const showPassword = ref(false)
 const submitting = ref(false)
 const errorMessage = ref('')
+const showResendVerification = ref(false)
+const resendingVerification = ref(false)
+const resendMessage = ref('')
 
 const registerLink = computed<RouteLocationRaw>(() => ({
   name: 'register',
@@ -105,6 +131,8 @@ async function handleSubmit(): Promise<void> {
   if (submitting.value) return
 
   errorMessage.value = ''
+  showResendVerification.value = false
+  resendMessage.value = ''
   submitting.value = true
   try {
     await authStore.login({
@@ -114,8 +142,25 @@ async function handleSubmit(): Promise<void> {
     await router.push(getSafeRedirectTarget())
   } catch (err) {
     errorMessage.value = err instanceof Error ? err.message : 'Unable to sign in'
+    if (err instanceof ApiError && err.code === 'EMAIL_NOT_VERIFIED') {
+      showResendVerification.value = true
+    }
   } finally {
     submitting.value = false
+  }
+}
+
+async function handleResendVerification(): Promise<void> {
+  if (!email.value || resendingVerification.value) return
+  resendingVerification.value = true
+  resendMessage.value = ''
+  try {
+    const response = await authService.resendVerification(email.value)
+    resendMessage.value = response.detail
+  } catch (err) {
+    errorMessage.value = err instanceof Error ? err.message : 'Unable to resend verification email'
+  } finally {
+    resendingVerification.value = false
   }
 }
 </script>
@@ -162,6 +207,15 @@ async function handleSubmit(): Promise<void> {
   border-radius: var(--md-sys-shape-corner-small);
   background-color: var(--md-sys-color-error-container);
   color: var(--md-sys-color-on-error-container);
+  font-size: var(--md-sys-typescale-body-medium-font-size);
+}
+
+.info-banner {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  border-radius: var(--md-sys-shape-corner-small);
+  background-color: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
   font-size: var(--md-sys-typescale-body-medium-font-size);
 }
 

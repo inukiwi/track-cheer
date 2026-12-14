@@ -1,7 +1,9 @@
 import type {
   ChangePasswordPayload,
   LoginPayload,
+  MessageResponse,
   RegisterPayload,
+  RegisterResult,
   UpdateProfilePayload,
   User,
 } from '@/types/auth'
@@ -17,13 +19,15 @@ export const useAuthStore = defineStore('auth', () => {
   const initialized = ref(false)
   const loading = ref(false)
   const registrationEnabled = ref<boolean | null>(null)
+  const emailEnabled = ref<boolean | null>(null)
+  const requireEmailVerification = ref<boolean | null>(null)
   let authConfigPromise: Promise<boolean | null> | null = null
 
   const isAuthenticated = computed(() => user.value !== null)
   const displayName = computed(() => getUserDisplayName(user.value))
 
   async function loadAuthConfig(force = false): Promise<boolean | null> {
-    if (!force && registrationEnabled.value !== null) {
+    if (!force && registrationEnabled.value !== null && emailEnabled.value !== null) {
       return registrationEnabled.value
     }
     if (authConfigPromise) {
@@ -34,6 +38,8 @@ export const useAuthStore = defineStore('auth', () => {
       try {
         const config = await authService.getConfig()
         registrationEnabled.value = config.allow_registration
+        emailEnabled.value = config.email_enabled
+        requireEmailVerification.value = config.require_email_verification
         return registrationEnabled.value
       } finally {
         authConfigPromise = null
@@ -77,13 +83,19 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function register(payload: RegisterPayload): Promise<boolean> {
+  async function register(payload: RegisterPayload): Promise<RegisterResult> {
     loading.value = true
+    let created: User
     try {
-      await authService.register(payload)
+      created = await authService.register(payload)
     } catch (err) {
       loading.value = false
       throw err
+    }
+
+    if (!created.email_verified) {
+      loading.value = false
+      return 'verification_required'
     }
 
     try {
@@ -94,20 +106,24 @@ export const useAuthStore = defineStore('auth', () => {
       setTokens(tokens.access_token, tokens.refresh_token)
       user.value = await userService.getMe()
       initialized.value = true
-      return true
+      return 'logged_in'
     } catch {
       clearTokens()
       user.value = null
-      return false
+      return 'created'
     } finally {
       loading.value = false
     }
   }
 
-  async function logout(): Promise<void> {
-    const refreshToken = getRefreshToken()
+  function clearSession(): void {
     clearTokens()
     user.value = null
+  }
+
+  async function logout(): Promise<void> {
+    const refreshToken = getRefreshToken()
+    clearSession()
 
     if (refreshToken) {
       try {
@@ -118,8 +134,33 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  async function refreshUser(): Promise<User | null> {
+    if (!getAccessToken() && !getRefreshToken()) {
+      user.value = null
+      return null
+    }
+    try {
+      const fresh = await userService.getMe()
+      user.value = fresh
+      return fresh
+    } catch {
+      clearSession()
+      return null
+    }
+  }
+
   async function updateProfile(payload: UpdateProfilePayload): Promise<User> {
     const updated = await userService.updateMe(payload)
+    user.value = updated
+    return updated
+  }
+
+  async function resendEmailChange(): Promise<MessageResponse> {
+    return userService.resendEmailChange()
+  }
+
+  async function cancelPendingEmail(): Promise<User> {
+    const updated = await userService.cancelPendingEmail()
     user.value = updated
     return updated
   }
@@ -134,14 +175,20 @@ export const useAuthStore = defineStore('auth', () => {
     initialized,
     loading,
     registrationEnabled,
+    emailEnabled,
+    requireEmailVerification,
     isAuthenticated,
     displayName,
     initialize,
     loadAuthConfig,
     login,
     register,
+    clearSession,
     logout,
+    refreshUser,
     updateProfile,
+    resendEmailChange,
+    cancelPendingEmail,
     changePassword,
   }
 })
