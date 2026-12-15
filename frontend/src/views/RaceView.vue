@@ -186,6 +186,12 @@ import {
   formatPace,
   toEpochMs,
 } from '@/utils/raceMetrics'
+import {
+  getLatestRawTimestamp,
+  mergeGpsPoints,
+  mergeHrPoints,
+  sortAndNormalizeTelemetry,
+} from '@/utils/telemetry'
 
 const route = useRoute()
 const router = useRouter()
@@ -263,15 +269,6 @@ function closeActiveConnection(): void {
   viewerConnection = null
 }
 
-function sortAndNormalizeTelemetry(
-  rawGps: GpsPoint[],
-  rawHr: HeartRatePoint[],
-): { gps: GpsPoint[]; hr: HeartRatePoint[] } {
-  const gps = [...rawGps].sort((a, b) => toEpochMs(a[0]) - toEpochMs(b[0]))
-  const hr = [...rawHr].sort((a, b) => toEpochMs(a[0]) - toEpochMs(b[0]))
-  return { gps, hr }
-}
-
 function resolveInitialLastUpdate(
   raceData: Race,
   gps: GpsPoint[],
@@ -294,20 +291,15 @@ function handleViewerEvent(event: RaceViewerEvent): void {
         race.value = { ...race.value, status: event.status }
       }
       break
-    case 'gps': {
-      const nextPoint: GpsPoint = [event.timestamp, event.lat, event.lon]
-      const current = gpsPoints.value
-      const last = current[current.length - 1]
-      if (last && last[0] === nextPoint[0] && last[1] === nextPoint[1] && last[2] === nextPoint[2]) {
-        return
-      }
-      gpsPoints.value = [...current, nextPoint]
+    case 'gps_batch': {
+      if (event.points.length === 0) return
+      gpsPoints.value = mergeGpsPoints(gpsPoints.value, event.points)
       lastUpdateMs.value = Date.now()
       break
     }
-    case 'hr': {
-      const nextHr: HeartRatePoint = [event.timestamp, event.bpm]
-      hrPoints.value = [...hrPoints.value, nextHr]
+    case 'hr_batch': {
+      if (event.points.length === 0) return
+      hrPoints.value = mergeHrPoints(hrPoints.value, event.points)
       lastUpdateMs.value = Date.now()
       break
     }
@@ -325,20 +317,38 @@ function handleViewerEvent(event: RaceViewerEvent): void {
 
 async function resyncTelemetry(uid: string, seq: number): Promise<void> {
   try {
+    const sinceGpsTs = getLatestRawTimestamp(gpsPoints.value)
+    const sinceHrTs = getLatestRawTimestamp(hrPoints.value)
     const [raceData, telemetry] = await Promise.all([
       raceService.getRace(uid),
-      raceService.getRaceTelemetry(uid),
+      raceService.getRaceTelemetry(uid, { sinceGpsTs, sinceHrTs }),
     ])
     if (seq !== loadSequence) return
 
-    const { gps, hr } = sortAndNormalizeTelemetry(telemetry.gps_data, telemetry.hr_data)
+    let mergedGps = mergeGpsPoints(gpsPoints.value, telemetry.gps_data)
+    let mergedHr = mergeHrPoints(hrPoints.value, telemetry.hr_data)
+    let latestBatterySource = telemetry
+
+    if (
+      mergedGps.length < telemetry.total_gps_count ||
+      mergedHr.length < telemetry.total_hr_count
+    ) {
+      const fullTelemetry = await raceService.getRaceTelemetry(uid)
+      if (seq !== loadSequence) return
+      const normalized = sortAndNormalizeTelemetry(fullTelemetry.gps_data, fullTelemetry.hr_data)
+      mergedGps = mergeGpsPoints(normalized.gps, gpsPoints.value)
+      mergedHr = mergeHrPoints(normalized.hr, hrPoints.value)
+      latestBatterySource = fullTelemetry
+    }
+
     race.value = raceData
-    gpsPoints.value = gps
-    hrPoints.value = hr
+    gpsPoints.value = mergedGps
+    hrPoints.value = mergedHr
     wearableBatteryPct.value =
-      telemetry.wearable_battery_pct ?? raceData.wearable_battery_pct ?? null
-    phoneBatteryPct.value = telemetry.phone_battery_pct ?? raceData.phone_battery_pct ?? null
-    lastUpdateMs.value = resolveInitialLastUpdate(raceData, gps, hr)
+      latestBatterySource.wearable_battery_pct ?? raceData.wearable_battery_pct ?? null
+    phoneBatteryPct.value =
+      latestBatterySource.phone_battery_pct ?? raceData.phone_battery_pct ?? null
+    lastUpdateMs.value = resolveInitialLastUpdate(raceData, mergedGps, mergedHr)
   } catch {
     // Keep existing buffered telemetry if background resync fails
   }
@@ -417,7 +427,32 @@ async function loadRace(target: RaceRouteTarget): Promise<void> {
       }
     }
 
-    const telemetry = await raceService.getRaceTelemetry(raceData.uid)
+    const raceUid = raceData.uid
+    let initialSnapshotLoaded = false
+    const bufferedEvents: RaceViewerEvent[] = []
+
+    viewerConnection = raceService.connectRaceViewer(raceUid, {
+      onEvent: (event) => {
+        if (seq !== loadSequence) return
+        if (!initialSnapshotLoaded) {
+          bufferedEvents.push(event)
+          return
+        }
+        handleViewerEvent(event)
+      },
+      onStateChange: (state) => {
+        if (seq === loadSequence) {
+          connectionState.value = state
+        }
+      },
+      onReconnect: () => {
+        if (seq === loadSequence && initialSnapshotLoaded) {
+          void resyncTelemetry(raceUid, seq)
+        }
+      },
+    })
+
+    const telemetry = await raceService.getRaceTelemetry(raceUid)
     if (seq !== loadSequence) return
 
     const { gps, hr } = sortAndNormalizeTelemetry(telemetry.gps_data, telemetry.hr_data)
@@ -428,23 +463,15 @@ async function loadRace(target: RaceRouteTarget): Promise<void> {
       telemetry.wearable_battery_pct ?? raceData.wearable_battery_pct ?? null
     phoneBatteryPct.value = telemetry.phone_battery_pct ?? raceData.phone_battery_pct ?? null
     lastUpdateMs.value = resolveInitialLastUpdate(raceData, gps, hr)
+    initialSnapshotLoaded = true
 
-    const raceUid = raceData.uid
-    viewerConnection = raceService.connectRaceViewer(raceUid, {
-      onEvent: handleViewerEvent,
-      onStateChange: (state) => {
-        if (seq === loadSequence) {
-          connectionState.value = state
-        }
-      },
-      onReconnect: () => {
-        if (seq === loadSequence) {
-          void resyncTelemetry(raceUid, seq)
-        }
-      },
-    })
+    for (const event of bufferedEvents) {
+      handleViewerEvent(event)
+    }
+    bufferedEvents.length = 0
   } catch (err) {
     if (seq !== loadSequence) return
+    closeActiveConnection()
     prefetchedRace = null
     errorMessage.value = err instanceof Error ? err.message : 'Unable to load race'
   } finally {

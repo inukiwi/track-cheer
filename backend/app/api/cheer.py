@@ -20,7 +20,7 @@ from app.lib.audio import (
 )
 from app.lib.files import delete_file_if_exists, read_upload_within_limit
 from app.lib.validators import DEFAULT_SENDER_NAME, normalize_sender_name
-from app.schemas.cheer import CheerResponse, TextCheerCreate
+from app.schemas.cheer import CheerAckRequest, CheerAckResponse, CheerResponse, TextCheerCreate
 
 logger = logging.getLogger("track_cheer.cheer")
 
@@ -150,19 +150,34 @@ async def submit_audio_cheer(
 
 
 @router.get("/", response_model=list[CheerResponse])
-async def claim_race_cheers(
+async def list_pending_race_cheers(
     race_uid: uuid.UUID,
     db: AsyncSessionDependency,
     owned_race: OwnedRaceDependency,
 ):
     """
-    Claims undelivered cheer messages and marks them delivered.
+    List undelivered cheer messages without marking them delivered.
+    Clients must explicitly acknowledge delivery via POST /cheers/ack or POST /telemetry.
     STRICT: Only the owner of the race can view these messages.
     """
-    cheers = await crud_cheer.claim_pending_cheers(db, race_uid)
+    cheers = await crud_cheer.list_pending_cheers(db, race_uid)
     if settings.debug:
-        logger.debug("Claimed %d pending cheer messages for race %s", len(cheers), race_uid)
+        logger.debug("Listed %d pending cheer messages for race %s", len(cheers), race_uid)
     return cheers
+
+
+@router.post("/ack", response_model=CheerAckResponse)
+async def acknowledge_race_cheers(
+    race_uid: uuid.UUID,
+    payload: CheerAckRequest,
+    db: AsyncSessionDependency,
+    owned_race: OwnedRaceDependency,
+):
+    """Explicitly mark delivered cheer messages as acknowledged for a race."""
+    acked_count = await crud_cheer.ack_cheers(db, race_uid=race_uid, cheer_ids=payload.cheer_ids)
+    if settings.debug:
+        logger.debug("Acknowledged %d cheer messages for race %s", acked_count, race_uid)
+    return CheerAckResponse(acked_count=acked_count)
 
 
 @router.get("/audio/{cheer_id}")

@@ -1,4 +1,6 @@
 import type {
+  GpsPoint,
+  HeartRatePoint,
   Race,
   RaceCreatePayload,
   RaceStatus,
@@ -39,20 +41,37 @@ function parseViewerEvent(raw: string): RaceViewerEvent | null {
           return { type: 'status', status: data.status as RaceStatus }
         }
         return null
-      case 'gps':
-        if (
-          typeof data.timestamp === 'number' &&
-          typeof data.lat === 'number' &&
-          typeof data.lon === 'number'
-        ) {
-          return { type: 'gps', timestamp: data.timestamp, lat: data.lat, lon: data.lon }
+      case 'gps_batch': {
+        if (!Array.isArray(data.points)) return null
+        const points: GpsPoint[] = []
+        for (const item of data.points) {
+          if (
+            Array.isArray(item) &&
+            item.length >= 3 &&
+            typeof item[0] === 'number' &&
+            typeof item[1] === 'number' &&
+            typeof item[2] === 'number'
+          ) {
+            points.push([item[0], item[1], item[2]])
+          }
         }
-        return null
-      case 'hr':
-        if (typeof data.timestamp === 'number' && typeof data.bpm === 'number') {
-          return { type: 'hr', timestamp: data.timestamp, bpm: data.bpm }
+        return { type: 'gps_batch', points }
+      }
+      case 'hr_batch': {
+        if (!Array.isArray(data.points)) return null
+        const points: HeartRatePoint[] = []
+        for (const item of data.points) {
+          if (
+            Array.isArray(item) &&
+            item.length >= 2 &&
+            typeof item[0] === 'number' &&
+            typeof item[1] === 'number'
+          ) {
+            points.push([item[0], item[1]])
+          }
         }
-        return null
+        return { type: 'hr_batch', points }
+      }
       case 'battery':
         return {
           type: 'battery',
@@ -89,8 +108,20 @@ export const raceService = {
     return handleResponse<Race>(response)
   },
 
-  async getRaceTelemetry(raceUid: string): Promise<RaceTelemetryPayload> {
-    const response = await fetch(`${BASE_URL}/${encodeURIComponent(raceUid)}/live`)
+  async getRaceTelemetry(
+    raceUid: string,
+    options?: { sinceGpsTs?: number | null; sinceHrTs?: number | null },
+  ): Promise<RaceTelemetryPayload> {
+    const params = new URLSearchParams()
+    if (options?.sinceGpsTs != null) {
+      params.set('since_gps_ts', String(options.sinceGpsTs))
+    }
+    if (options?.sinceHrTs != null) {
+      params.set('since_hr_ts', String(options.sinceHrTs))
+    }
+    const query = params.toString()
+    const url = `${BASE_URL}/${encodeURIComponent(raceUid)}/live${query ? `?${query}` : ''}`
+    const response = await fetch(url)
     return handleResponse<RaceTelemetryPayload>(response)
   },
 

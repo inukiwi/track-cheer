@@ -45,12 +45,14 @@ export interface RaceTelemetryPayload {
   hr_data: HeartRatePoint[]
   wearable_battery_pct?: number | null
   phone_battery_pct?: number | null
+  total_gps_count: number
+  total_hr_count: number
 }
 
 export type RaceViewerEvent =
   | { type: 'status'; status: RaceStatus }
-  | { type: 'gps'; timestamp: number; lat: number; lon: number }
-  | { type: 'hr'; timestamp: number; bpm: number }
+  | { type: 'gps_batch'; points: GpsPoint[] }
+  | { type: 'hr_batch'; points: HeartRatePoint[] }
   | {
       type: 'battery'
       timestamp: number | null

@@ -71,12 +71,6 @@ class Race(Base):
     route: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
     """A list of GPS coordinates representing the planned route."""
 
-    hr_data: Mapped[list[tuple[int, int]]] = mapped_column(JSONB, default=list)
-    """A list of heart rate data with timestamps."""
-
-    gps_data: Mapped[list[tuple[int, float, float]]] = mapped_column(JSONB, default=list)
-    """A list of actual GPS coordinates with timestamps."""
-
     wearable_battery_pct: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     """Latest battery percentage reported by the wearable device."""
 

@@ -8,53 +8,116 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
 
+from app.api import race as race_api
 from app.api.deps import get_current_user
 from app.core.database import get_db_session
 from app.crud import cheer as crud_cheer
 from app.crud import race as crud_race
+from app.crud.race import (
+    RaceTelemetrySnapshot,
+    TelemetryIngestResult,
+    TelemetrySequenceConflictError,
+)
 from app.lib.audio import get_cheer_audio_dir
 from app.lib.telemetry import (
     build_status_event,
     build_telemetry_events,
-    compress_heart_rate_series,
-    simplify_gps_track,
+    compute_sequence_gaps,
+    normalize_telemetry_batch,
 )
 from app.main import app
 from app.models.cheer import CheerMessage
 from app.models.race import Race, RaceStatus
 from app.models.user import User
-from app.schemas.race import RaceCreate, RaceTelemetryPayload, RaceUpdate
+from app.schemas.race import (
+    RaceCreate,
+    RaceTelemetryPayload,
+    RaceUpdate,
+    TelemetrySessionSyncState,
+    TelemetrySyncResponse,
+)
 
 
 def test_telemetry_schema_validation_bounds():
+    batch_id = uuid.uuid4()
     ok = RaceTelemetryPayload(
+        batch_id=batch_id,
+        client_session_id="run-1",
+        seq=1,
         gps_data=[(1000, 48.85, 2.35)],
         hr_data=[(1000, 155)],
         wearable_battery_pct=90,
         phone_battery_pct=75,
+        acked_cheer_ids=[uuid.uuid4()],
     )
     assert len(ok.gps_data) == 1
+    assert ok.batch_id == batch_id
+    assert ok.seq == 1
 
     with pytest.raises(ValidationError):
-        RaceTelemetryPayload(gps_data=[(1000, 95.0, 2.35)])
+        RaceTelemetryPayload(gps_data=[(1000, 48.85, 2.35)])
 
     with pytest.raises(ValidationError):
-        RaceTelemetryPayload(gps_data=[(1000, float("nan"), 2.35)])
+        RaceTelemetryPayload(
+            batch_id=batch_id,
+            client_session_id="   ",
+            seq=1,
+        )
 
     with pytest.raises(ValidationError):
-        RaceTelemetryPayload(hr_data=[(1000, 350)])
+        RaceTelemetryPayload(
+            batch_id=batch_id,
+            client_session_id="run-1",
+            seq=0,
+        )
+
+    with pytest.raises(ValidationError):
+        RaceTelemetryPayload(
+            batch_id=batch_id,
+            client_session_id="run-1",
+            seq=1,
+            gps_data=[(1000, 95.0, 2.35)],
+        )
+
+    with pytest.raises(ValidationError):
+        RaceTelemetryPayload(
+            batch_id=batch_id,
+            client_session_id="run-1",
+            seq=1,
+            gps_data=[(1000, float("nan"), 2.35)],
+        )
+
+    with pytest.raises(ValidationError):
+        RaceTelemetryPayload(
+            batch_id=batch_id,
+            client_session_id="run-1",
+            seq=1,
+            hr_data=[(1000, 350)],
+        )
 
 
-def test_telemetry_lib_simplification_and_event_serialization():
-    assert simplify_gps_track([]) == []
-    assert simplify_gps_track([(1, 10.0, 20.0)]) == [(1, 10.0, 20.0)]
-    two = [(1, 10.0, 20.0), (2, 10.1, 20.1)]
-    assert simplify_gps_track(two) == two
-    three = [(1, 10.0, 20.0), (2, 10.0, 20.0), (3, 10.1, 20.1)]
-    assert len(simplify_gps_track(three)) >= 2
+def test_telemetry_lib_lossless_normalization_gaps_and_event_serialization():
+    # Preserves collinear GPS and flat HR; deduplicates identical timestamps last-write-wins
+    gps_in = [
+        (3000, 48.852, 2.352),
+        (1000, 48.850, 2.350),
+        (2000, 48.851, 2.351),
+        (2000, 48.8515, 2.3515),
+    ]
+    hr_in = [(3000, 140), (1000, 140), (2000, 140), (2000, 142)]
+    norm_gps, norm_hr = normalize_telemetry_batch(gps_in, hr_in)
+    assert norm_gps == [
+        (1000, 48.850, 2.350),
+        (2000, 48.8515, 2.3515),
+        (3000, 48.852, 2.352),
+    ]
+    assert norm_hr == [(1000, 140), (2000, 142), (3000, 140)]
 
-    hr = [(1, 140), (2, 140), (3, 140), (4, 150)]
-    assert compress_heart_rate_series(hr) == [(1, 140), (3, 140), (4, 150)]
+    assert compute_sequence_gaps([]) == (0, [], False)
+    assert compute_sequence_gaps([1, 2, 3]) == (3, [], False)
+    assert compute_sequence_gaps([2, 4]) == (0, [1, 3], False)
+    assert compute_sequence_gaps([1, 2, 5, 6]) == (2, [3, 4], False)
+    assert compute_sequence_gaps([1, 10], max_missing=3) == (1, [2, 3, 4], True)
 
     assert json.loads(build_status_event("inactive")) == {"type": "status", "status": "inactive"}
 
@@ -64,17 +127,20 @@ def test_telemetry_lib_simplification_and_event_serialization():
         for e in build_telemetry_events(
             previous_status="inactive",
             new_status="active",
-            gps_points=[(1000, 48.85, 2.35)],
-            hr_points=[(1000, 155)],
+            gps_points=[(1000, 48.85, 2.35), (2000, 48.86, 2.36)],
+            hr_points=[(1000, 155), (2000, 158)],
             last_telemetry_at=ts,
             wearable_battery_pct=88,
             phone_battery_pct=None,
+            chunk_size=1,
         )
     ]
     assert events == [
         {"type": "status", "status": "active"},
-        {"type": "gps", "timestamp": 1000, "lat": 48.85, "lon": 2.35},
-        {"type": "hr", "timestamp": 1000, "bpm": 155},
+        {"type": "gps_batch", "points": [[1000, 48.85, 2.35]]},
+        {"type": "gps_batch", "points": [[2000, 48.86, 2.36]]},
+        {"type": "hr_batch", "points": [[1000, 155]]},
+        {"type": "hr_batch", "points": [[2000, 158]]},
         {
             "type": "battery",
             "timestamp": int(ts.timestamp() * 1000),
@@ -83,40 +149,402 @@ def test_telemetry_lib_simplification_and_event_serialization():
         },
     ]
 
+    # Empty GPS/HR should not emit empty batch events
+    empty_events = [
+        json.loads(e)
+        for e in build_telemetry_events(
+            previous_status="active",
+            new_status="active",
+            gps_points=[],
+            hr_points=[],
+            last_telemetry_at=ts,
+            wearable_battery_pct=None,
+            phone_battery_pct=None,
+        )
+    ]
+    assert empty_events == []
 
-async def test_append_race_telemetry_uses_atomic_jsonb_concatenation():
-    captured_stmt = {}
+
+async def test_ingest_race_telemetry_chunks_and_uses_on_conflict_do_nothing(monkeypatch):
+    captured_sqls: list[str] = []
     now = datetime.now(UTC)
+    batch_id = uuid.uuid4()
+    race_uid = uuid.uuid4()
 
-    class _Row:
-        status = RaceStatus.ACTIVE.value
-        last_telemetry_at = now
+    class _BatchResult:
+        def scalar_one_or_none(self):
+            return batch_id
 
-    class _Result:
+    class _GpsInsertResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def all(self):
+            return self._rows
+
+    class _HrInsertResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def all(self):
+            return self._rows
+
+    class _RaceUpdateResult:
         def first(self):
-            return _Row()
+            return type("_Row", (), {"status": RaceStatus.ACTIVE.value, "last_telemetry_at": now})()
+
+    class _ScalarResult:
+        def __init__(self, value):
+            self._value = value
+
+        def scalar_one_or_none(self):
+            return self._value
+
+    class _SeqResult:
+        def scalars(self):
+            return self
+
+        def all(self):
+            return [1, 3]
+
+    gps_points = [(1000 + i, 48.85, 2.35) for i in range(1005)]
+    hr_points = [(1000, 150)]
+    gps_chunk_sizes = [1000, 5]
+    gps_call_idx = 0
 
     async def fake_execute(stmt):
-        captured_stmt["sql"] = str(stmt.compile(dialect=postgresql.dialect()))
-        return _Result()
+        nonlocal gps_call_idx
+        sql = str(stmt.compile(dialect=postgresql.dialect()))
+        captured_sqls.append(sql)
+        if "INSERT INTO telemetry_batches" in sql:
+            return _BatchResult()
+        if "INSERT INTO race_gps_points" in sql:
+            size = gps_chunk_sizes[gps_call_idx]
+            offset = 1000 if gps_call_idx == 1 else 0
+            gps_call_idx += 1
+            rows = [
+                type(
+                    "_GpsRow",
+                    (),
+                    {"timestamp": 1000 + offset + i, "latitude": 48.85, "longitude": 2.35},
+                )()
+                for i in range(size)
+            ]
+            return _GpsInsertResult(rows)
+        if "INSERT INTO race_hr_points" in sql:
+            return _HrInsertResult([type("_HrRow", (), {"timestamp": 1000, "bpm": 150})()])
+        if "UPDATE races SET" in sql:
+            return _RaceUpdateResult()
+        if "max(race_gps_points.timestamp)" in sql:
+            return _ScalarResult(2004)
+        if "max(race_hr_points.timestamp)" in sql:
+            return _ScalarResult(1000)
+        if "FROM telemetry_batches" in sql:
+            return _SeqResult()
+        raise AssertionError(f"Unexpected SQL: {sql}")
+
+    fake_db = AsyncMock()
+    fake_db.execute = fake_execute
+    monkeypatch.setattr(crud_cheer, "ack_cheers", AsyncMock(return_value=1))
+    monkeypatch.setattr(crud_cheer, "list_pending_cheers", AsyncMock(return_value=[]))
+
+    result = await crud_race.ingest_race_telemetry(
+        db=fake_db,
+        race_uid=race_uid,
+        batch_id=batch_id,
+        client_session_id="watch-1",
+        seq=3,
+        new_gps=gps_points,
+        new_hr=hr_points,
+        wearable_battery_pct=88,
+        acked_cheer_ids=[uuid.uuid4()],
+    )
+
+    assert result is not None
+    assert result.duplicate is False
+    assert len(result.inserted_gps) == 1005
+    assert result.inserted_hr == [(1000, 150)]
+    assert result.highest_contiguous_seq == 1
+    assert result.missing_seqs == [2]
+    assert result.last_gps_timestamp == 2004
+    assert result.last_hr_timestamp == 1000
+    assert sum("INSERT INTO race_gps_points" in s for s in captured_sqls) == 2
+    assert all("ON CONFLICT" in s for s in captured_sqls if s.startswith("INSERT INTO"))
+    fake_db.commit.assert_awaited_once()
+
+
+async def test_ingest_race_telemetry_raises_sequence_conflict():
+    from sqlalchemy.exc import IntegrityError
+
+    orig = type("_Orig", (), {"constraint_name": "uq_telemetry_batches_race_session_seq"})()
+    exc = IntegrityError("INSERT INTO telemetry_batches", {}, orig)
+
+    fake_db = AsyncMock()
+    fake_db.execute = AsyncMock(side_effect=exc)
+
+    with pytest.raises(TelemetrySequenceConflictError):
+        await crud_race.ingest_race_telemetry(
+            db=fake_db,
+            race_uid=uuid.uuid4(),
+            batch_id=uuid.uuid4(),
+            client_session_id="phone-1",
+            seq=2,
+            new_gps=[],
+            new_hr=[],
+        )
+    fake_db.rollback.assert_awaited_once()
+
+
+async def test_submit_telemetry_route_handles_new_duplicate_and_conflict(monkeypatch):
+    owner_uid = uuid.uuid4()
+    race_uid = uuid.uuid4()
+    batch_id = uuid.uuid4()
+    cheer_id = uuid.uuid4()
+    now = datetime.now(UTC)
+
+    race_meta = Race(uid=race_uid, user_uid=owner_uid, status=RaceStatus.INACTIVE.value)
+    pending_cheer = CheerMessage(
+        id=cheer_id,
+        race_uid=race_uid,
+        sender_name="Fan",
+        message_text="Keep pushing!",
+        timestamp=now,
+        is_delivered=False,
+    )
+
+    app.dependency_overrides[get_db_session] = lambda: AsyncMock()
+    app.dependency_overrides[get_current_user] = lambda: User(
+        uid=owner_uid,
+        username="Owner",
+        email="owner@example.com",
+        hashed_password="x",
+        is_active=True,
+    )
+    monkeypatch.setattr(crud_race, "get_race_metadata", AsyncMock(return_value=race_meta))
+    mock_broadcast = AsyncMock()
+    monkeypatch.setattr(race_api.viewer_hub, "broadcast_batch", mock_broadcast)
+
+    new_result = TelemetryIngestResult(
+        status=RaceStatus.ACTIVE.value,
+        last_telemetry_at=now,
+        duplicate=False,
+        inserted_gps=[(1000, 48.85, 2.35)],
+        inserted_hr=[(1000, 152)],
+        highest_contiguous_seq=1,
+        missing_seqs=[],
+        missing_seqs_truncated=False,
+        last_gps_timestamp=1000,
+        last_hr_timestamp=1000,
+        pending_cheers=[pending_cheer],
+    )
+    monkeypatch.setattr(crud_race, "ingest_race_telemetry", AsyncMock(return_value=new_result))
+
+    payload = {
+        "batch_id": str(batch_id),
+        "client_session_id": "phone-1",
+        "seq": 1,
+        "gps_data": [[1000, 48.85, 2.35]],
+        "hr_data": [[1000, 152]],
+        "wearable_battery_pct": 85,
+    }
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp_new = await client.post(f"/api/race/{race_uid}/telemetry", json=payload)
+
+    assert resp_new.status_code == 200
+    body_new = resp_new.json()
+    assert body_new["duplicate"] is False
+    assert body_new["gps_inserted"] == 1
+    assert body_new["hr_inserted"] == 1
+    assert body_new["highest_contiguous_seq"] == 1
+    assert len(body_new["pending_messages"]) == 1
+    assert body_new["pending_messages"][0]["is_delivered"] is False
+    mock_broadcast.assert_awaited_once()
+
+    # Duplicate batch should return 200 OK with duplicate=True and skip WS broadcast
+    mock_broadcast.reset_mock()
+    dup_result = TelemetryIngestResult(
+        status=RaceStatus.ACTIVE.value,
+        last_telemetry_at=now,
+        duplicate=True,
+        inserted_gps=[],
+        inserted_hr=[],
+        highest_contiguous_seq=1,
+        missing_seqs=[],
+        missing_seqs_truncated=False,
+        last_gps_timestamp=1000,
+        last_hr_timestamp=1000,
+        pending_cheers=[pending_cheer],
+    )
+    monkeypatch.setattr(crud_race, "ingest_race_telemetry", AsyncMock(return_value=dup_result))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp_dup = await client.post(f"/api/race/{race_uid}/telemetry", json=payload)
+
+    assert resp_dup.status_code == 200
+    assert resp_dup.json()["duplicate"] is True
+    assert resp_dup.json()["gps_inserted"] == 0
+    mock_broadcast.assert_not_awaited()
+
+    # Sequence conflict returns 409 TELEMETRY_SEQUENCE_CONFLICT
+    monkeypatch.setattr(
+        crud_race,
+        "ingest_race_telemetry",
+        AsyncMock(side_effect=TelemetrySequenceConflictError("conflict")),
+    )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp_conflict = await client.post(f"/api/race/{race_uid}/telemetry", json=payload)
+
+    assert resp_conflict.status_code == 409
+    assert resp_conflict.json()["code"] == "TELEMETRY_SEQUENCE_CONFLICT"
+
+
+async def test_live_and_sync_and_cheer_ack_endpoints(monkeypatch):
+    owner_uid = uuid.uuid4()
+    race_uid = uuid.uuid4()
+    cheer_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    race_meta = Race(uid=race_uid, user_uid=owner_uid, status=RaceStatus.ACTIVE.value)
+
+    app.dependency_overrides[get_db_session] = lambda: AsyncMock()
+    app.dependency_overrides[get_current_user] = lambda: User(
+        uid=owner_uid,
+        username="Owner",
+        email="owner@example.com",
+        hashed_password="x",
+        is_active=True,
+    )
+    monkeypatch.setattr(crud_race, "get_race_metadata", AsyncMock(return_value=race_meta))
+
+    mock_get_telemetry = AsyncMock(
+        return_value=RaceTelemetrySnapshot(
+            gps_data=[(2000, 48.86, 2.36)],
+            hr_data=[(2000, 155)],
+            wearable_battery_pct=80,
+            phone_battery_pct=70,
+            total_gps_count=2,
+            total_hr_count=2,
+        )
+    )
+    monkeypatch.setattr(crud_race, "get_race_telemetry", mock_get_telemetry)
+
+    mock_sync = AsyncMock(
+        return_value=TelemetrySyncResponse(
+            race_uid=race_uid,
+            status=RaceStatus.ACTIVE,
+            last_telemetry_at=now,
+            gps_count=2,
+            hr_count=2,
+            last_gps_timestamp=2000,
+            last_hr_timestamp=2000,
+            sessions=[
+                TelemetrySessionSyncState(
+                    client_session_id="watch-1",
+                    batch_count=2,
+                    max_seq=3,
+                    highest_contiguous_seq=1,
+                    missing_seqs=[2],
+                    missing_seqs_truncated=False,
+                )
+            ],
+        )
+    )
+    monkeypatch.setattr(crud_race, "get_telemetry_sync_state", mock_sync)
+
+    cheer_obj = CheerMessage(
+        id=cheer_id,
+        race_uid=race_uid,
+        sender_name="Fan",
+        message_text="Go!",
+        timestamp=now,
+        is_delivered=False,
+    )
+    monkeypatch.setattr(crud_cheer, "list_pending_cheers", AsyncMock(return_value=[cheer_obj]))
+    mock_ack = AsyncMock(return_value=1)
+    monkeypatch.setattr(crud_cheer, "ack_cheers", mock_ack)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        live_resp = await client.get(
+            f"/api/race/{race_uid}/live",
+            params={"since_gps_ts": 1000, "since_hr_ts": 1000},
+        )
+        sync_resp = await client.get(
+            f"/api/race/{race_uid}/telemetry/sync",
+            params={"client_session_id": "watch-1"},
+        )
+        cheers_resp = await client.get(f"/api/races/{race_uid}/cheers/")
+        ack_resp = await client.post(
+            f"/api/races/{race_uid}/cheers/ack",
+            json={"cheer_ids": [str(cheer_id)]},
+        )
+
+    assert live_resp.status_code == 200
+    assert live_resp.json()["total_gps_count"] == 2
+    assert mock_get_telemetry.await_args.kwargs["since_gps_ts"] == 1000
+    assert mock_get_telemetry.await_args.kwargs["since_hr_ts"] == 1000
+
+    assert sync_resp.status_code == 200
+    assert sync_resp.json()["sessions"][0]["missing_seqs"] == [2]
+
+    assert cheers_resp.status_code == 200
+    assert cheers_resp.json()[0]["is_delivered"] is False
+
+    assert ack_resp.status_code == 200
+    assert ack_resp.json() == {"acked_count": 1}
+
+
+async def test_list_pending_and_ack_cheers_crud():
+    t1 = datetime.now(UTC) - timedelta(seconds=10)
+    t2 = datetime.now(UTC)
+    race_uid = uuid.uuid4()
+    c1 = CheerMessage(
+        id=uuid.uuid4(),
+        race_uid=race_uid,
+        sender_name="A",
+        timestamp=t1,
+        is_delivered=False,
+    )
+    c2 = CheerMessage(
+        id=uuid.uuid4(),
+        race_uid=race_uid,
+        sender_name="B",
+        timestamp=t2,
+        is_delivered=False,
+    )
+
+    captured: list[str] = []
+
+    class _ListResult:
+        def scalars(self):
+            return self
+
+        def all(self):
+            return [c1, c2]
+
+    class _AckResult:
+        def scalars(self):
+            return self
+
+        def all(self):
+            return [c1.id, c2.id]
+
+    async def fake_execute(stmt):
+        sql = str(stmt.compile(dialect=postgresql.dialect()))
+        captured.append(sql)
+        if sql.startswith("SELECT"):
+            return _ListResult()
+        return _AckResult()
 
     fake_db = AsyncMock()
     fake_db.execute = fake_execute
 
-    res = await crud_race.append_race_telemetry(
-        db=fake_db,
-        race_uid=uuid.uuid4(),
-        new_gps=[(1000, 48.85, 2.35)],
-        new_hr=[(1000, 150)],
-        wearable_battery_pct=88,
-    )
+    cheers = await crud_cheer.list_pending_cheers(fake_db, race_uid)
+    assert [c.sender_name for c in cheers] == ["A", "B"]
+    assert "ORDER BY cheer_messages.timestamp ASC" in captured[0]
+    fake_db.commit.assert_not_awaited()
 
-    assert res == (RaceStatus.ACTIVE.value, now)
-    sql = captured_stmt["sql"]
-    assert "UPDATE races SET" in sql
-    assert "||" in sql
-    assert "CASE WHEN" in sql
-    assert "RETURNING races.status, races.last_telemetry_at" in sql
+    acked = await crud_cheer.ack_cheers(fake_db, race_uid, [c1.id, c1.id, c2.id])
+    assert acked == 2
+    assert "UPDATE cheer_messages SET is_delivered" in captured[1]
+    fake_db.commit.assert_awaited_once()
 
 
 async def test_deactivate_timed_out_races_returns_uids_in_single_query():
@@ -142,46 +570,6 @@ async def test_deactivate_timed_out_races_returns_uids_in_single_query():
     assert "UPDATE races SET status" in captured["sql"]
     assert "RETURNING races.uid" in captured["sql"]
     fake_db.commit.assert_awaited_once()
-
-
-async def test_claim_pending_cheers_atomic_lock_and_order():
-    t1 = datetime.now(UTC) - timedelta(seconds=10)
-    t2 = datetime.now(UTC)
-    c2 = CheerMessage(
-        id=uuid.uuid4(),
-        race_uid=uuid.uuid4(),
-        sender_name="B",
-        timestamp=t2,
-        is_delivered=True,
-    )
-    c1 = CheerMessage(
-        id=uuid.uuid4(),
-        race_uid=c2.race_uid,
-        sender_name="A",
-        timestamp=t1,
-        is_delivered=True,
-    )
-
-    captured = {}
-
-    class _Result:
-        def scalars(self):
-            return self
-
-        def all(self):
-            return [c2, c1]
-
-    async def fake_execute(stmt):
-        captured["sql"] = str(stmt.compile(dialect=postgresql.dialect()))
-        return _Result()
-
-    fake_db = AsyncMock()
-    fake_db.execute = fake_execute
-
-    cheers = await crud_cheer.claim_pending_cheers(fake_db, c2.race_uid)
-    assert [c.sender_name for c in cheers] == ["A", "B"]
-    assert "FOR UPDATE SKIP LOCKED" in captured["sql"]
-    assert "RETURNING" in captured["sql"]
 
 
 async def test_put_race_accepts_partial_update_and_delete_unlinks_audio(monkeypatch):

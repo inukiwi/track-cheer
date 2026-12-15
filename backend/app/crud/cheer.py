@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Sequence
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,31 +27,46 @@ async def create_cheer(
     return cheer
 
 
-async def claim_pending_cheers(
+async def list_pending_cheers(
     db: AsyncSession,
     race_uid: uuid.UUID,
 ) -> list[CheerMessage]:
-    """
-    Atomically claims undelivered cheer messages for a race and marks them as delivered.
-    Uses FOR UPDATE SKIP LOCKED so concurrent polling requests never double-deliver.
-    """
-    pending_ids = (
-        select(CheerMessage.id)
+    """Return undelivered cheer messages for a race in chronological order without mutating state."""
+    stmt = (
+        select(CheerMessage)
         .where(CheerMessage.race_uid == race_uid)
         .where(CheerMessage.is_delivered.is_(False))
         .order_by(CheerMessage.timestamp.asc())
-        .with_for_update(skip_locked=True)
-    )
-    stmt = (
-        update(CheerMessage)
-        .where(CheerMessage.id.in_(pending_ids))
-        .values(is_delivered=True)
-        .returning(CheerMessage)
     )
     result = await db.execute(stmt)
-    cheers = sorted(result.scalars().all(), key=lambda c: c.timestamp)
-    await db.commit()
-    return cheers
+    return list(result.scalars().all())
+
+
+async def ack_cheers(
+    db: AsyncSession,
+    race_uid: uuid.UUID,
+    cheer_ids: Sequence[uuid.UUID],
+    *,
+    commit: bool = True,
+) -> int:
+    """Mark the given undelivered cheer messages for a race as delivered."""
+    unique_ids = list(dict.fromkeys(cheer_ids))
+    if not unique_ids:
+        return 0
+
+    stmt = (
+        update(CheerMessage)
+        .where(CheerMessage.race_uid == race_uid)
+        .where(CheerMessage.id.in_(unique_ids))
+        .where(CheerMessage.is_delivered.is_(False))
+        .values(is_delivered=True)
+        .returning(CheerMessage.id)
+    )
+    result = await db.execute(stmt)
+    acked_count = len(result.scalars().all())
+    if commit and acked_count > 0:
+        await db.commit()
+    return acked_count
 
 
 async def get_race_cheer(

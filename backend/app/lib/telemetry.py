@@ -1,48 +1,69 @@
-import asyncio
 import json
+from collections.abc import Sequence
 from datetime import datetime
 
-from simplification.cutil import simplify_coords_idx
+WS_TELEMETRY_CHUNK_SIZE = 500
+DEFAULT_MAX_MISSING_SEQS = 200
 
 
-def simplify_gps_track(
-    gps_points: list[tuple[int, float, float]],
-    epsilon: float = 0.00001,
-) -> list[tuple[int, float, float]]:
-    """Reduce dense GPS coordinate sequences using Ramer-Douglas-Peucker simplification."""
-    if len(gps_points) <= 2:
-        return gps_points
-    reduced_idx = simplify_coords_idx([list(pt[1:3]) for pt in gps_points], epsilon)
-    return [gps_points[i] for i in reduced_idx]
-
-
-def compress_heart_rate_series(hr_points: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    """Drop intermediate heart rate points whose BPM matches both immediate neighbors."""
-    if len(hr_points) <= 2:
-        return hr_points
-    compressed: list[tuple[int, int]] = []
-    last_idx = len(hr_points) - 1
-    for i, pt in enumerate(hr_points):
-        if i == 0 or i == last_idx or pt[1] != hr_points[i - 1][1] or pt[1] != hr_points[i + 1][1]:
-            compressed.append(pt)
-    return compressed
-
-
-async def prepare_telemetry_batch(
+def normalize_telemetry_batch(
     gps_points: list[tuple[int, float, float]],
     hr_points: list[tuple[int, int]],
 ) -> tuple[list[tuple[int, float, float]], list[tuple[int, int]]]:
-    """Sort incoming GPS/HR points by timestamp and apply track/series reduction."""
-    sorted_gps = sorted(gps_points, key=lambda pt: pt[0])
-    sorted_hr = sorted(hr_points, key=lambda pt: pt[0])
+    """
+    Deduplicate intra-batch timestamp collisions (last-write-wins) and sort points
+    chronologically without dropping distinct timestamps.
+    """
+    gps_by_ts: dict[int, tuple[int, float, float]] = {}
+    for pt in gps_points:
+        gps_by_ts[pt[0]] = pt
 
-    if len(sorted_gps) > 200:
-        reduced_gps = await asyncio.to_thread(simplify_gps_track, sorted_gps)
-    else:
-        reduced_gps = simplify_gps_track(sorted_gps)
+    hr_by_ts: dict[int, tuple[int, int]] = {}
+    for pt in hr_points:
+        hr_by_ts[pt[0]] = pt
 
-    reduced_hr = compress_heart_rate_series(sorted_hr)
-    return reduced_gps, reduced_hr
+    sorted_gps = [gps_by_ts[ts] for ts in sorted(gps_by_ts)]
+    sorted_hr = [hr_by_ts[ts] for ts in sorted(hr_by_ts)]
+    return sorted_gps, sorted_hr
+
+
+def compute_sequence_gaps(
+    seqs: Sequence[int],
+    max_missing: int = DEFAULT_MAX_MISSING_SEQS,
+) -> tuple[int, list[int], bool]:
+    """
+    Compute (highest_contiguous_seq, missing_seqs, truncated) from positive sequence numbers.
+    Bounds missing_seqs length to max_missing without allocating large intermediate ranges.
+    """
+    if not seqs:
+        return 0, [], False
+
+    sorted_seqs = sorted(set(seqs))
+    expected = 1
+    highest_contiguous = 0
+    missing: list[int] = []
+    truncated = False
+
+    for seq in sorted_seqs:
+        if seq < 1:
+            continue
+        if seq == expected:
+            if not missing:
+                highest_contiguous = seq
+            expected += 1
+        elif seq > expected:
+            gap_count = seq - expected
+            if len(missing) < max_missing:
+                remaining = max_missing - len(missing)
+                take = min(gap_count, remaining)
+                missing.extend(range(expected, expected + take))
+                if gap_count > remaining:
+                    truncated = True
+            else:
+                truncated = True
+            expected = seq + 1
+
+    return highest_contiguous, missing, truncated
 
 
 def build_status_event(status: str) -> str:
@@ -58,17 +79,34 @@ def build_telemetry_events(
     last_telemetry_at: datetime | None,
     wearable_battery_pct: int | None,
     phone_battery_pct: int | None,
+    chunk_size: int = WS_TELEMETRY_CHUNK_SIZE,
 ) -> list[str]:
-    """Serialize live status, GPS, heart-rate, and battery updates for WebSocket viewers."""
+    """Serialize live status, batched GPS/heart-rate, and battery updates for WebSocket viewers."""
     events: list[str] = []
     if previous_status != new_status:
         events.append(build_status_event(new_status))
 
-    for ts, lat, lon in gps_points:
-        events.append(json.dumps({"type": "gps", "timestamp": ts, "lat": lat, "lon": lon}))
+    for offset in range(0, len(gps_points), chunk_size):
+        chunk = gps_points[offset : offset + chunk_size]
+        events.append(
+            json.dumps(
+                {
+                    "type": "gps_batch",
+                    "points": [[ts, lat, lon] for ts, lat, lon in chunk],
+                }
+            )
+        )
 
-    for ts, bpm in hr_points:
-        events.append(json.dumps({"type": "hr", "timestamp": ts, "bpm": bpm}))
+    for offset in range(0, len(hr_points), chunk_size):
+        chunk = hr_points[offset : offset + chunk_size]
+        events.append(
+            json.dumps(
+                {
+                    "type": "hr_batch",
+                    "points": [[ts, bpm] for ts, bpm in chunk],
+                }
+            )
+        )
 
     if wearable_battery_pct is not None or phone_battery_pct is not None:
         battery_ts = int(last_telemetry_at.timestamp() * 1000) if last_telemetry_at else None

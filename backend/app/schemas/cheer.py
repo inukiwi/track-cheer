@@ -41,3 +41,15 @@ class CheerResponse(BaseModel):
     is_delivered: bool
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class CheerAckRequest(BaseModel):
+    """Explicit acknowledgement of delivered cheer message IDs."""
+
+    cheer_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
+
+
+class CheerAckResponse(BaseModel):
+    """Count of newly acknowledged cheer messages."""
+
+    acked_count: int = Field(ge=0)

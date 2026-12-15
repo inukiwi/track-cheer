@@ -64,20 +64,70 @@ class RaceResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class TelemetrySubmitResponse(BaseModel):
-    """Status update and pending messages."""
-
-    status: str
-    pending_messages: list[CheerResponse] = Field(default_factory=list)
-
-
-class RaceTelemetryPayload(BaseModel):
-    """Live telemetry data for a race session."""
+class RaceTelemetryResponse(BaseModel):
+    """Live telemetry snapshot returned to viewers."""
 
     gps_data: list[tuple[int, float, float]] = Field(default_factory=list)
     hr_data: list[tuple[int, int]] = Field(default_factory=list)
     wearable_battery_pct: int | None = Field(default=None, ge=0, le=100)
     phone_battery_pct: int | None = Field(default=None, ge=0, le=100)
+    total_gps_count: int = Field(ge=0)
+    total_hr_count: int = Field(ge=0)
+
+
+class TelemetrySubmitResponse(BaseModel):
+    """Ingestion acknowledgement, sequence state, and unacknowledged cheer messages."""
+
+    status: str
+    batch_id: uuid.UUID
+    client_session_id: str
+    seq: int
+    duplicate: bool
+    gps_inserted: int
+    hr_inserted: int
+    highest_contiguous_seq: int
+    missing_seqs: list[int] = Field(default_factory=list)
+    missing_seqs_truncated: bool = False
+    last_gps_timestamp: int | None = None
+    last_hr_timestamp: int | None = None
+    pending_messages: list[CheerResponse] = Field(default_factory=list)
+
+
+class TelemetrySessionSyncState(BaseModel):
+    """Sequence reconciliation state for a single tracker client session."""
+
+    client_session_id: str
+    batch_count: int
+    max_seq: int | None = None
+    highest_contiguous_seq: int
+    missing_seqs: list[int] = Field(default_factory=list)
+    missing_seqs_truncated: bool = False
+
+
+class TelemetrySyncResponse(BaseModel):
+    """Server-side telemetry watermark and missing-batch reconciliation summary."""
+
+    race_uid: uuid.UUID
+    status: RaceStatus
+    last_telemetry_at: datetime | None = None
+    gps_count: int
+    hr_count: int
+    last_gps_timestamp: int | None = None
+    last_hr_timestamp: int | None = None
+    sessions: list[TelemetrySessionSyncState] = Field(default_factory=list)
+
+
+class RaceTelemetryPayload(BaseModel):
+    """Idempotent, sequenced live telemetry batch submitted by a tracking client."""
+
+    batch_id: uuid.UUID
+    client_session_id: NonBlankStr = Field(min_length=1, max_length=64)
+    seq: int = Field(ge=1)
+    gps_data: list[tuple[int, float, float]] = Field(default_factory=list)
+    hr_data: list[tuple[int, int]] = Field(default_factory=list)
+    wearable_battery_pct: int | None = Field(default=None, ge=0, le=100)
+    phone_battery_pct: int | None = Field(default=None, ge=0, le=100)
+    acked_cheer_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
 
     @field_validator("gps_data")
     @classmethod

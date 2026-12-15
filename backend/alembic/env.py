@@ -8,7 +8,16 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 from app.core.config import settings
 from app.core.database import Base
-from app.models import CheerMessage, Race, RefreshToken, User  # noqa: F401
+from app.models import (  # noqa: F401
+    CheerMessage,
+    Race,
+    RaceGpsPoint,
+    RaceHrPoint,
+    RefreshToken,
+    TelemetryBatch,
+    User,
+    UserActionToken,
+)
 
 config = context.config
 

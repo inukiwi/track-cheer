@@ -2,7 +2,7 @@ import asyncio
 import logging
 import uuid
 
-from fastapi import APIRouter, UploadFile, status
+from fastapi import APIRouter, Query, UploadFile, status
 from gpxpy.gpx import GPXException
 
 from app.api.deps import AsyncSessionDependency, CurrentUserDependency, OwnedRaceDependency
@@ -10,10 +10,11 @@ from app.core.config import settings
 from app.core.errors import AppError
 from app.crud import cheer as crud_cheer
 from app.crud import race as crud_race
+from app.crud.race import TelemetrySequenceConflictError
 from app.lib.audio import delete_cheer_audio_files
 from app.lib.files import read_upload_within_limit
 from app.lib.gpx import extract_route_from_gpx, is_gpx_filename
-from app.lib.telemetry import build_status_event, build_telemetry_events, prepare_telemetry_batch
+from app.lib.telemetry import build_status_event, build_telemetry_events, normalize_telemetry_batch
 from app.lib.viewer_hub import viewer_hub
 from app.schemas.cheer import CheerResponse
 from app.schemas.race import (
@@ -21,8 +22,10 @@ from app.schemas.race import (
     RaceResponse,
     RaceStatusUpdate,
     RaceTelemetryPayload,
+    RaceTelemetryResponse,
     RaceUpdate,
     TelemetrySubmitResponse,
+    TelemetrySyncResponse,
 )
 
 logger = logging.getLogger("track_cheer.race")
@@ -52,17 +55,27 @@ async def get_race(race_uid: uuid.UUID, db: AsyncSessionDependency):
     return race
 
 
-@router.get("/{race_uid}/live", response_model=RaceTelemetryPayload)
-async def get_race_telemetry(race_uid: uuid.UUID, db: AsyncSessionDependency):
+@router.get("/{race_uid}/live", response_model=RaceTelemetryResponse)
+async def get_race_telemetry(
+    race_uid: uuid.UUID,
+    db: AsyncSessionDependency,
+    since_gps_ts: int | None = Query(default=None, ge=0),
+    since_hr_ts: int | None = Query(default=None, ge=0),
+):
     """Endpoint to retrieve the live telemetry data for a specific race session."""
-    race = await crud_race.get_race_telemetry(db=db, race_uid=race_uid)
-    if not race:
+    telemetry = await crud_race.get_race_telemetry(
+        db=db,
+        race_uid=race_uid,
+        since_gps_ts=since_gps_ts,
+        since_hr_ts=since_hr_ts,
+    )
+    if not telemetry:
         raise AppError(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Race not found",
             code="RACE_NOT_FOUND",
         )
-    return race
+    return telemetry
 
 
 @router.post("/", response_model=RaceResponse, status_code=status.HTTP_201_CREATED)
@@ -140,65 +153,112 @@ async def submit_race_telemetry(
     db: AsyncSessionDependency,
     owned_race: OwnedRaceDependency,
 ):
-    """Endpoint to submit telemetry data for a specific race session."""
+    """Endpoint to submit an idempotent, sequenced telemetry batch for a race session."""
     previous_status = owned_race.status
 
     if settings.debug:
         logger.debug(
-            "Incoming telemetry for race %s: gps_points=%d hr_points=%d",
+            "Incoming telemetry for race %s: batch_id=%s session=%s seq=%d gps_points=%d hr_points=%d",
             race_uid,
+            telemetry.batch_id,
+            telemetry.client_session_id,
+            telemetry.seq,
             len(telemetry.gps_data),
             len(telemetry.hr_data),
         )
 
-    reduced_gps, reduced_hr = await prepare_telemetry_batch(
+    normalized_gps, normalized_hr = normalize_telemetry_batch(
         telemetry.gps_data,
         telemetry.hr_data,
     )
 
-    if settings.debug:
-        logger.debug(
-            "Telemetry optimization for race %s: gps_before=%d gps_after=%d hr_before=%d hr_after=%d",
-            race_uid,
-            len(telemetry.gps_data),
-            len(reduced_gps),
-            len(telemetry.hr_data),
-            len(reduced_hr),
+    try:
+        ingest_result = await crud_race.ingest_race_telemetry(
+            db=db,
+            race_uid=race_uid,
+            batch_id=telemetry.batch_id,
+            client_session_id=telemetry.client_session_id,
+            seq=telemetry.seq,
+            new_gps=normalized_gps,
+            new_hr=normalized_hr,
+            wearable_battery_pct=telemetry.wearable_battery_pct,
+            phone_battery_pct=telemetry.phone_battery_pct,
+            acked_cheer_ids=telemetry.acked_cheer_ids,
         )
+    except TelemetrySequenceConflictError as exc:
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Sequence number already used by a different batch_id",
+            code="TELEMETRY_SEQUENCE_CONFLICT",
+        ) from exc
 
-    append_result = await crud_race.append_race_telemetry(
-        db=db,
-        race_uid=race_uid,
-        new_gps=reduced_gps,
-        new_hr=reduced_hr,
-        wearable_battery_pct=telemetry.wearable_battery_pct,
-        phone_battery_pct=telemetry.phone_battery_pct,
-    )
-    if not append_result:
+    if not ingest_result:
         raise AppError(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Race not found",
             code="RACE_NOT_FOUND",
         )
 
-    new_status, last_telemetry_at = append_result
-    events = build_telemetry_events(
-        previous_status=previous_status,
-        new_status=new_status,
-        gps_points=reduced_gps,
-        hr_points=reduced_hr,
-        last_telemetry_at=last_telemetry_at,
-        wearable_battery_pct=telemetry.wearable_battery_pct,
-        phone_battery_pct=telemetry.phone_battery_pct,
-    )
-    await viewer_hub.broadcast_batch(str(race_uid), events)
+    if not ingest_result.duplicate:
+        events = build_telemetry_events(
+            previous_status=previous_status,
+            new_status=ingest_result.status,
+            gps_points=ingest_result.inserted_gps,
+            hr_points=ingest_result.inserted_hr,
+            last_telemetry_at=ingest_result.last_telemetry_at,
+            wearable_battery_pct=telemetry.wearable_battery_pct,
+            phone_battery_pct=telemetry.phone_battery_pct,
+        )
+        await viewer_hub.broadcast_batch(str(race_uid), events)
 
-    pending_messages = await crud_cheer.claim_pending_cheers(db=db, race_uid=race_uid)
     pending_message_responses = [
-        CheerResponse.model_validate(message) for message in pending_messages
+        CheerResponse.model_validate(message) for message in ingest_result.pending_cheers
     ]
 
-    return TelemetrySubmitResponse(status="ok", pending_messages=pending_message_responses)
+    return TelemetrySubmitResponse(
+        status="ok",
+        batch_id=telemetry.batch_id,
+        client_session_id=telemetry.client_session_id,
+        seq=telemetry.seq,
+        duplicate=ingest_result.duplicate,
+        gps_inserted=len(ingest_result.inserted_gps),
+        hr_inserted=len(ingest_result.inserted_hr),
+        highest_contiguous_seq=ingest_result.highest_contiguous_seq,
+        missing_seqs=ingest_result.missing_seqs,
+        missing_seqs_truncated=ingest_result.missing_seqs_truncated,
+        last_gps_timestamp=ingest_result.last_gps_timestamp,
+        last_hr_timestamp=ingest_result.last_hr_timestamp,
+        pending_messages=pending_message_responses,
+    )
+
+
+@router.get("/{race_uid}/telemetry/sync", response_model=TelemetrySyncResponse)
+async def get_race_telemetry_sync(
+    race_uid: uuid.UUID,
+    db: AsyncSessionDependency,
+    owned_race: OwnedRaceDependency,
+    client_session_id: str | None = Query(default=None, min_length=1, max_length=64),
+):
+    """Return server-side telemetry watermarks and missing sequence numbers for reconciliation."""
+    normalized_session = client_session_id.strip() if client_session_id is not None else None
+    if client_session_id is not None and not normalized_session:
+        raise AppError(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="client_session_id must not be blank",
+            code="VALIDATION_ERROR",
+        )
+    sync_state = await crud_race.get_telemetry_sync_state(
+        db=db,
+        race_uid=race_uid,
+        client_session_id=normalized_session,
+    )
+    if not sync_state:
+        raise AppError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Race not found",
+            code="RACE_NOT_FOUND",
+        )
+    return sync_state
 
 
 @router.put("/{race_uid}/status", response_model=RaceResponse)
