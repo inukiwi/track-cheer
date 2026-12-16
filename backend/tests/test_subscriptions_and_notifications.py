@@ -21,8 +21,8 @@ from app.lib import maintenance as maintenance_lib
 from app.lib import notifications as notifications_lib
 from app.lib import webpush as webpush_lib
 from app.main import app
-from app.models.race import Race, RaceStatus
-from app.models.subscription import PushSubscription
+from app.models.race import Race, RaceSessionType, RaceStatus
+from app.models.subscription import PushSubscription, UserSubscription
 from app.models.user import User
 from app.schemas.race import RaceUpdate
 
@@ -76,6 +76,7 @@ def _make_race(
     user: User | None = None,
     slug: str = "spring-10k",
     name: str = "Spring 10K",
+    session_type: str = RaceSessionType.RACE.value,
     status: str = RaceStatus.INACTIVE.value,
     scheduled_start_at: datetime | None = None,
 ) -> Race:
@@ -84,6 +85,7 @@ def _make_race(
         uid=uid or uuid.uuid4(),
         slug=slug,
         name=name,
+        session_type=session_type,
         status=status,
         scheduled_start_at=scheduled_start_at,
         user_uid=owner.uid,
@@ -236,7 +238,18 @@ async def test_public_user_profile_privacy_and_subscription_state(monkeypatch):
 
     monkeypatch.setattr(crud_user, "get_user_by_username", AsyncMock(return_value=target))
     monkeypatch.setattr(crud_user, "count_user_subscribers", AsyncMock(return_value=7))
-    monkeypatch.setattr(crud_user, "is_subscribed_to_user", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        crud_user,
+        "get_user_subscription",
+        AsyncMock(
+            return_value=UserSubscription(
+                subscriber_uid=viewer.uid,
+                subscribed_user_uid=target.uid,
+                subscribe_races=True,
+                subscribe_practice=True,
+            )
+        ),
+    )
     monkeypatch.setattr(crud_race, "list_public_races_for_user", AsyncMock(return_value=[race]))
 
     fake_db = AsyncMock()
@@ -260,6 +273,8 @@ async def test_public_user_profile_privacy_and_subscription_state(monkeypatch):
         auth_resp = await client.get("/api/user/alice_runner")
         assert auth_resp.status_code == 200
         assert auth_resp.json()["is_subscribed"] is True
+        assert auth_resp.json()["subscribe_races"] is True
+        assert auth_resp.json()["subscribe_practice"] is True
         assert auth_resp.json()["is_self"] is False
 
         app.dependency_overrides[get_optional_current_user] = lambda: target
@@ -288,6 +303,8 @@ async def test_user_subscription_crud_endpoints(monkeypatch):
         user_uid=alice.uid,
         username=alice.username,
         display_name=alice.display_name,
+        subscribe_races=True,
+        subscribe_practice=False,
         created_at=datetime.now(UTC),
         live_race=live_race,
         next_scheduled_race=None,
@@ -320,11 +337,65 @@ async def test_user_subscription_crud_endpoints(monkeypatch):
         not_found_resp = await client.post("/api/user/me/subscriptions/nobody")
         assert not_found_resp.status_code == 404
 
-        # Valid subscription
+        # Valid subscription (default races=True, practice=False)
         monkeypatch.setattr(crud_user, "get_user_by_username", AsyncMock(return_value=alice))
         create_resp = await client.post("/api/user/me/subscriptions/alice")
         assert create_resp.status_code == 201
         assert create_resp.json()["username"] == "alice"
+        assert create_resp.json()["subscribe_races"] is True
+        assert create_resp.json()["subscribe_practice"] is False
+
+        # Reject creating subscription with both flags false
+        both_false_resp = await client.post(
+            "/api/user/me/subscriptions/alice",
+            json={"subscribe_races": False, "subscribe_practice": False},
+        )
+        assert both_false_resp.status_code == 422
+
+        # PATCH subscription scope flags
+        monkeypatch.setattr(crud_user, "get_user_subscription", AsyncMock(return_value=None))
+        patch_missing = await client.patch(
+            "/api/user/me/subscriptions/alice",
+            json={"subscribe_practice": True},
+        )
+        assert patch_missing.status_code == 404
+
+        monkeypatch.setattr(
+            crud_user,
+            "get_user_subscription",
+            AsyncMock(
+                return_value=UserSubscription(
+                    subscriber_uid=me.uid,
+                    subscribed_user_uid=alice.uid,
+                    subscribe_races=True,
+                    subscribe_practice=False,
+                )
+            ),
+        )
+        updated_sub_info = crud_user.UserSubscriptionInfo(
+            user_uid=alice.uid,
+            username=alice.username,
+            display_name=alice.display_name,
+            subscribe_races=False,
+            subscribe_practice=True,
+            created_at=sub_info.created_at,
+            live_race=None,
+            next_scheduled_race=None,
+        )
+        monkeypatch.setattr(crud_user, "subscribe_to_user", AsyncMock(return_value=updated_sub_info))
+        patch_ok = await client.patch(
+            "/api/user/me/subscriptions/alice",
+            json={"subscribe_races": False, "subscribe_practice": True},
+        )
+        assert patch_ok.status_code == 200
+        assert patch_ok.json()["subscribe_races"] is False
+        assert patch_ok.json()["subscribe_practice"] is True
+
+        patch_both_false = await client.patch(
+            "/api/user/me/subscriptions/alice",
+            json={"subscribe_races": False},
+        )
+        assert patch_both_false.status_code == 422
 
         # Unsubscribe
         del_resp = await client.delete("/api/user/me/subscriptions/alice")
@@ -756,3 +827,158 @@ def test_vapid_setup_cli_raw_and_interactive(tmp_path):
     assert rc3 == 0
     assert any("already contains VAPID key settings" in line for line in abort_lines)
     assert webpush_lib.read_env_values(env_file)["VAPID_PUBLIC_KEY"] == parsed["VAPID_PUBLIC_KEY"]
+
+
+async def test_dispatch_practice_notification_uses_practice_copy_and_ignores_starting_soon(
+    monkeypatch,
+):
+    owner = _make_user(username="alice", display_name="Alice")
+    practice = _make_race(
+        user=owner,
+        slug="practice-session",
+        name="Track Intervals",
+        session_type=RaceSessionType.PRACTICE.value,
+        status=RaceStatus.ACTIVE.value,
+    )
+
+    class _DummySessionCtx:
+        async def __aenter__(self):
+            return AsyncMock()
+
+        async def __aexit__(self, *_args):
+            return False
+
+    monkeypatch.setattr(settings, "email_enabled", True)
+    monkeypatch.setattr(settings, "webpush_enabled", True)
+    monkeypatch.setattr(settings, "app_base_url", "https://track.example.com")
+    monkeypatch.setattr(notifications_lib, "AsyncSessionLocal", lambda: _DummySessionCtx())
+    monkeypatch.setattr(crud_race, "get_race", AsyncMock(return_value=practice))
+
+    target_uid = uuid.uuid4()
+    list_targets_mock = AsyncMock(
+        return_value=crud_user.UserNotificationTargets(
+            email_targets=[
+                crud_user.EmailNotificationTarget(
+                    user_uid=target_uid,
+                    email="fan@example.com",
+                    recipient_name="Fan",
+                )
+            ],
+            push_targets=[
+                crud_user.PushNotificationTarget(
+                    subscription_uid=uuid.uuid4(),
+                    user_uid=target_uid,
+                    endpoint="https://push.example.com/p1",
+                    p256dh="k",
+                    auth="a",
+                )
+            ],
+        )
+    )
+    monkeypatch.setattr(crud_user, "list_notification_targets_for_user", list_targets_mock)
+
+    practice_emails: list[dict] = []
+    race_emails: list[dict] = []
+    push_payloads: list[dict] = []
+
+    monkeypatch.setattr(
+        email_lib,
+        "send_practice_started_email",
+        AsyncMock(side_effect=lambda **kw: practice_emails.append(kw)),
+    )
+    monkeypatch.setattr(
+        email_lib,
+        "send_race_started_email",
+        AsyncMock(side_effect=lambda **kw: race_emails.append(kw)),
+    )
+    monkeypatch.setattr(
+        webpush_lib,
+        "send_web_push",
+        AsyncMock(side_effect=lambda **kw: push_payloads.append(kw["payload"])),
+    )
+    monkeypatch.setattr(crud_user, "delete_push_subscriptions_by_uids", AsyncMock(return_value=0))
+    monkeypatch.setattr(crud_user, "touch_push_subscriptions", AsyncMock())
+
+    # starting_soon is ignored for practice sessions
+    await notifications_lib.dispatch_race_notification(practice.uid, "starting_soon")
+    assert list_targets_mock.await_count == 0
+
+    await notifications_lib.dispatch_race_notification(practice.uid, "started")
+    assert list_targets_mock.await_args.kwargs["session_type"] == RaceSessionType.PRACTICE
+    assert len(practice_emails) == 1
+    assert len(race_emails) == 0
+    assert practice_emails[0]["race_name"] == "Track Intervals"
+    assert len(push_payloads) == 1
+    assert push_payloads[0]["title"] == "Alice started a practice session"
+    assert push_payloads[0]["session_type"] == "practice"
+
+
+async def test_list_notification_targets_for_practice_ignores_notify_race_started(monkeypatch):
+    from sqlalchemy.dialects import postgresql
+
+    captured_sql: list[str] = []
+
+    class _EmptyScalars:
+        def all(self):
+            return []
+
+    class _EmptyResult:
+        def scalars(self):
+            return _EmptyScalars()
+
+    async def fake_execute(stmt):
+        captured_sql.append(str(stmt.compile(dialect=postgresql.dialect())))
+        return _EmptyResult()
+
+    fake_db = AsyncMock()
+    fake_db.execute = fake_execute
+
+    await crud_user.list_notification_targets_for_user(
+        fake_db,
+        uuid.uuid4(),
+        "started",
+        session_type=RaceSessionType.PRACTICE,
+        email_enabled=True,
+        webpush_enabled=False,
+    )
+    practice_where = captured_sql[0].split("WHERE", 1)[1]
+    assert "subscribe_practice" in practice_where
+    assert "notify_race_started" not in practice_where
+
+    await crud_user.list_notification_targets_for_user(
+        fake_db,
+        uuid.uuid4(),
+        "started",
+        session_type=RaceSessionType.RACE,
+        email_enabled=True,
+        webpush_enabled=False,
+    )
+    race_where = captured_sql[1].split("WHERE", 1)[1]
+    assert "subscribe_races" in race_where
+    assert "notify_race_started" in race_where
+
+
+async def test_maintenance_delete_expired_practice_sessions_cleans_files_and_ws(
+    tmp_path,
+    monkeypatch,
+):
+    expired_uid = uuid.uuid4()
+    audio_dir = tmp_path / "uploads" / "cheer_recordings"
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    audio_file = audio_dir / "cheer-practice.ogg"
+    audio_file.write_bytes(b"OGG")
+
+    monkeypatch.setattr(settings, "upload_dir", str(tmp_path / "uploads"))
+    monkeypatch.setattr(settings, "practice_session_retention_hours", 24)
+    monkeypatch.setattr(
+        crud_race,
+        "delete_expired_practice_sessions",
+        AsyncMock(return_value=([expired_uid], ["cheer-practice.ogg"])),
+    )
+    close_race_mock = AsyncMock()
+    monkeypatch.setattr(maintenance_lib.viewer_hub, "close_race", close_race_mock)
+
+    deleted = await maintenance_lib.delete_expired_practice_sessions(AsyncMock())
+    assert deleted == [expired_uid]
+    close_race_mock.assert_awaited_once_with(str(expired_uid), code=4004)
+    assert not audio_file.exists()

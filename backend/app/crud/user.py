@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password_async
-from app.models.race import Race, RaceStatus
+from app.models.race import Race, RaceSessionType, RaceStatus
 from app.models.subscription import PushSubscription, UserSubscription
 from app.models.user import User
 from app.schemas.user import (
@@ -25,6 +25,8 @@ class UserSubscriptionInfo:
     user_uid: uuid.UUID
     username: str
     display_name: str | None
+    subscribe_races: bool
+    subscribe_practice: bool
     created_at: datetime
     live_race: Race | None
     next_scheduled_race: Race | None
@@ -169,6 +171,7 @@ async def _load_race_highlights_by_user(
     stmt = (
         select(Race)
         .where(Race.user_uid.in_(list(user_uids)))
+        .where(Race.session_type == RaceSessionType.RACE.value)
         .where(
             (Race.status == RaceStatus.ACTIVE.value)
             | (
@@ -198,15 +201,26 @@ async def subscribe_to_user(
     db: AsyncSession,
     subscriber_uid: uuid.UUID,
     subscribed_user: User,
+    *,
+    subscribe_races: bool = True,
+    subscribe_practice: bool = False,
 ) -> UserSubscriptionInfo:
-    """Create a subscription to another user (idempotent) and return summary metadata."""
+    """Create or update a subscription to another user and return summary metadata."""
     insert_stmt = (
         pg_insert(UserSubscription)
         .values(
             subscriber_uid=subscriber_uid,
             subscribed_user_uid=subscribed_user.uid,
+            subscribe_races=subscribe_races,
+            subscribe_practice=subscribe_practice,
         )
-        .on_conflict_do_nothing(index_elements=["subscriber_uid", "subscribed_user_uid"])
+        .on_conflict_do_update(
+            index_elements=["subscriber_uid", "subscribed_user_uid"],
+            set_={
+                "subscribe_races": subscribe_races,
+                "subscribe_practice": subscribe_practice,
+            },
+        )
     )
     await db.execute(insert_stmt)
     await db.commit()
@@ -224,10 +238,26 @@ async def subscribe_to_user(
         user_uid=subscribed_user.uid,
         username=subscribed_user.username,
         display_name=subscribed_user.display_name,
+        subscribe_races=sub_row.subscribe_races,
+        subscribe_practice=sub_row.subscribe_practice,
         created_at=sub_row.created_at,
         live_race=live_by_user.get(subscribed_user.uid),
         next_scheduled_race=next_by_user.get(subscribed_user.uid),
     )
+
+
+async def get_user_subscription(
+    db: AsyncSession,
+    subscriber_uid: uuid.UUID,
+    subscribed_user_uid: uuid.UUID,
+) -> UserSubscription | None:
+    """Return the UserSubscription row if subscriber_uid follows subscribed_user_uid."""
+    stmt = (
+        select(UserSubscription)
+        .where(UserSubscription.subscriber_uid == subscriber_uid)
+        .where(UserSubscription.subscribed_user_uid == subscribed_user_uid)
+    )
+    return (await db.execute(stmt)).scalars().first()
 
 
 async def unsubscribe_from_user(
@@ -300,6 +330,8 @@ async def list_user_subscriptions(
             user_uid=target_user.uid,
             username=target_user.username,
             display_name=target_user.display_name,
+            subscribe_races=sub.subscribe_races,
+            subscribe_practice=sub.subscribe_practice,
             created_at=sub.created_at,
             live_race=live_by_user.get(target_user.uid),
             next_scheduled_race=next_by_user.get(target_user.uid),
@@ -467,6 +499,7 @@ async def list_notification_targets_for_user(
     user_uid: uuid.UUID,
     event_type: Literal["starting_soon", "started"],
     *,
+    session_type: RaceSessionType = RaceSessionType.RACE,
     email_enabled: bool,
     webpush_enabled: bool,
 ) -> UserNotificationTargets:
@@ -474,18 +507,28 @@ async def list_notification_targets_for_user(
     if not email_enabled and not webpush_enabled:
         return UserNotificationTargets(email_targets=[], push_targets=[])
 
-    event_filter = (
-        User.notify_race_starting_soon.is_(True)
-        if event_type == "starting_soon"
-        else User.notify_race_started.is_(True)
-    )
-    stmt = (
-        select(User)
-        .join(UserSubscription, UserSubscription.subscriber_uid == User.uid)
-        .where(UserSubscription.subscribed_user_uid == user_uid)
-        .where(User.is_active.is_(True))
-        .where(event_filter)
-    )
+    if session_type == RaceSessionType.PRACTICE:
+        stmt = (
+            select(User)
+            .join(UserSubscription, UserSubscription.subscriber_uid == User.uid)
+            .where(UserSubscription.subscribed_user_uid == user_uid)
+            .where(UserSubscription.subscribe_practice.is_(True))
+            .where(User.is_active.is_(True))
+        )
+    else:
+        event_filter = (
+            User.notify_race_starting_soon.is_(True)
+            if event_type == "starting_soon"
+            else User.notify_race_started.is_(True)
+        )
+        stmt = (
+            select(User)
+            .join(UserSubscription, UserSubscription.subscriber_uid == User.uid)
+            .where(UserSubscription.subscribed_user_uid == user_uid)
+            .where(UserSubscription.subscribe_races.is_(True))
+            .where(User.is_active.is_(True))
+            .where(event_filter)
+        )
     if email_enabled:
         stmt = stmt.where(User.email_verified.is_(True))
 

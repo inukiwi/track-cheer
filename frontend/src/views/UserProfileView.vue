@@ -44,17 +44,15 @@
             </m3e-button>
 
             <template v-else-if="authStore.isAuthenticated">
-              <m3e-button
-                :disabled="togglingSubscription"
-                :variant="profile.is_subscribed ? 'tonal' : 'filled'"
-                @click="toggleSubscription"
-              >
-                <m3e-icon
-                  slot="icon"
-                  :name="profile.is_subscribed ? 'notifications_active' : 'notifications'"
-                />
-                {{ subscriptionButtonLabel }}
-              </m3e-button>
+              <SubscriptionControl
+                default-scope="races"
+                :display-name="displayName"
+                :is-subscribed="profile.is_subscribed"
+                :subscribe-practice="profile.subscribe_practice"
+                :subscribe-races="profile.subscribe_races"
+                :username="profile.username"
+                @updated="handleSubscriptionUpdated"
+              />
 
               <m3e-icon-button
                 v-if="profile.is_subscribed"
@@ -124,6 +122,8 @@ import type { Race, RaceStatus } from '@/types/race'
 import { M3eSnackbar } from '@m3e/web/snackbar'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import type { SubscriptionControlState } from '@/components/SubscriptionControl.vue'
+import SubscriptionControl from '@/components/SubscriptionControl.vue'
 import { raceService } from '@/services/race'
 import { userService } from '@/services/user'
 import { useAuthStore } from '@/stores/auth'
@@ -141,7 +141,6 @@ const authStore = useAuthStore()
 const profile = ref<PublicUserProfile | null>(null)
 const loading = ref(true)
 const errorMessage = ref('')
-const togglingSubscription = ref(false)
 let loadSequence = 0
 
 const rawUsername = computed(() =>
@@ -154,14 +153,6 @@ const initials = computed(() => getUserInitials(profile.value))
 const subscriberCountLabel = computed(() => {
   const count = profile.value?.subscriber_count ?? 0
   return count === 1 ? '1 subscriber' : `${count} subscribers`
-})
-
-const subscriptionButtonLabel = computed(() => {
-  if (!profile.value) return 'Subscribe'
-  if (togglingSubscription.value) {
-    return profile.value.is_subscribed ? 'Updating…' : 'Subscribing…'
-  }
-  return profile.value.is_subscribed ? 'Subscribed' : 'Subscribe'
 })
 
 async function loadProfile(username: string): Promise<void> {
@@ -239,39 +230,16 @@ async function copyProfileLink(): Promise<void> {
   }
 }
 
-async function toggleSubscription(): Promise<void> {
-  if (!profile.value || togglingSubscription.value || profile.value.is_self) return
-  togglingSubscription.value = true
-  const target = profile.value
-
-  try {
-    if (target.is_subscribed) {
-      await userService.unsubscribeFromUser(target.username)
-      profile.value = {
-        ...target,
-        is_subscribed: false,
-        subscriber_count: Math.max(0, target.subscriber_count - 1),
-      }
-      M3eSnackbar.open(`Unsubscribed from ${displayName.value}`, { duration: 3500 })
-    } else {
-      await userService.subscribeToUser(target.username)
-      profile.value = {
-        ...target,
-        is_subscribed: true,
-        subscriber_count: target.subscriber_count + 1,
-      }
-      M3eSnackbar.open(`Subscribed to ${displayName.value}`, 'Preferences', {
-        duration: 4500,
-        actionCallback: () => goToSubscriptions(),
-      })
-    }
-  } catch (err) {
-    M3eSnackbar.open(
-      err instanceof Error ? err.message : 'Unable to update subscription',
-      { duration: 4000 },
-    )
-  } finally {
-    togglingSubscription.value = false
+function handleSubscriptionUpdated(next: SubscriptionControlState): void {
+  if (!profile.value) return
+  const wasSubscribed = profile.value.is_subscribed
+  const delta = next.is_subscribed === wasSubscribed ? 0 : next.is_subscribed ? 1 : -1
+  profile.value = {
+    ...profile.value,
+    is_subscribed: next.is_subscribed,
+    subscribe_races: next.subscribe_races,
+    subscribe_practice: next.subscribe_practice,
+    subscriber_count: Math.max(0, profile.value.subscriber_count + delta),
   }
 }
 

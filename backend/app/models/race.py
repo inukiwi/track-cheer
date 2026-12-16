@@ -1,9 +1,20 @@
 import enum
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, inspect, text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+    func,
+    inspect,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -20,12 +31,18 @@ class RaceStatus(enum.StrEnum):
     FINISHED = "finished"
 
 
+class RaceSessionType(enum.StrEnum):
+    RACE = "race"
+    PRACTICE = "practice"
+
+
 class Race(Base):
-    """Represents a race session with planned route, heart rate data, and GPS data."""
+    """Represents a race or practice session with optional planned route, HR, and GPS data."""
 
     __tablename__ = "races"
     __table_args__ = (
         UniqueConstraint("user_uid", "slug", name="uq_races_user_uid_slug"),
+        CheckConstraint("session_type IN ('race', 'practice')", name="ck_races_session_type"),
         Index(
             "ix_races_active_last_telemetry",
             "last_telemetry_at",
@@ -38,6 +55,12 @@ class Race(Base):
                 "status = 'inactive' AND scheduled_start_at IS NOT NULL "
                 "AND starting_soon_notified_at IS NULL"
             ),
+        ),
+        Index(
+            "ix_races_practice_activity",
+            "last_telemetry_at",
+            "created_at",
+            postgresql_where=text("session_type = 'practice'"),
         ),
     )
 
@@ -53,6 +76,22 @@ class Race(Base):
 
     name: Mapped[str] = mapped_column(String(255), default="Untitled Race", nullable=False)
     """Name or title of the race session."""
+
+    session_type: Mapped[str] = mapped_column(
+        String(50),
+        default=RaceSessionType.RACE.value,
+        server_default=RaceSessionType.RACE.value,
+        nullable=False,
+    )
+    """Type of tracking session (race or practice)."""
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+        server_default=func.now(),
+    )
+    """Creation timestamp for the session (UTC)."""
 
     status: Mapped[str] = mapped_column(
         String(50),

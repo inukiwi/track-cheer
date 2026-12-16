@@ -10,3 +10,4 @@ class AppConfigResponse(BaseModel):
     webpush_enabled: bool
     vapid_public_key: str | None = None
     prerace_notification_minutes: int
+    practice_retention_hours: int = 24

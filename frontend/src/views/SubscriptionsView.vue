@@ -214,6 +214,29 @@
               </m3e-list-action>
 
               <div class="subscription-row-trailing">
+                <m3e-filter-chip-set
+                  aria-label="Notification scopes"
+                  class="subscription-scope-chips"
+                  multi
+                >
+                  <m3e-filter-chip
+                    :disabled="updatingSubscriptionUid === sub.user_uid || unsubscribingUid === sub.user_uid"
+                    :selected="sub.subscribe_races"
+                    value="races"
+                    @change="handleToggleScopeChip(sub, 'races', $event)"
+                  >
+                    Races
+                  </m3e-filter-chip>
+                  <m3e-filter-chip
+                    :disabled="updatingSubscriptionUid === sub.user_uid || unsubscribingUid === sub.user_uid"
+                    :selected="sub.subscribe_practice"
+                    value="practice"
+                    @change="handleToggleScopeChip(sub, 'practice', $event)"
+                  >
+                    Practice
+                  </m3e-filter-chip>
+                </m3e-filter-chip-set>
+
                 <m3e-button
                   v-if="sub.live_race"
                   variant="tonal"
@@ -245,11 +268,13 @@
 </template>
 
 <script setup lang="ts">
+import type { M3eFilterChipElement } from '@m3e/web/chips'
 import type { M3eSwitchElement } from '@m3e/web/switch'
 import type {
   NotificationPreferences,
   NotificationPreferencesUpdate,
   PushSubscriptionRecord,
+  SubscriptionPreferencesPayload,
   UserSubscription,
 } from '@/types/auth'
 import { M3eSnackbar } from '@m3e/web/snackbar'
@@ -285,6 +310,7 @@ const errorMessage = ref('')
 const savingPreference = ref(false)
 const pushActionBusy = ref(false)
 const unsubscribingUid = ref<string | null>(null)
+const updatingSubscriptionUid = ref<string | null>(null)
 
 const preferences = ref<NotificationPreferences | null>(null)
 const subscriptions = ref<UserSubscription[]>([])
@@ -302,14 +328,15 @@ const webpushAvailable = computed(
 
 const deliveryWarningMessage = computed(() => {
   if (!preferences.value || subscriptions.value.length === 0) return ''
+  const hasRaceSubscriptions = subscriptions.value.some((sub) => sub.subscribe_races)
   const hasChannel =
     (emailAvailable.value && preferences.value.notify_email) ||
     (webpushAvailable.value && preferences.value.notify_web_push && pushDevices.value.length > 0)
   const hasEvent =
     preferences.value.notify_race_starting_soon || preferences.value.notify_race_started
 
-  if (!hasEvent) {
-    return 'Enable at least one race alert trigger ("Race about to start" or "Race has started") to receive notifications.'
+  if (hasRaceSubscriptions && !hasEvent) {
+    return 'Enable at least one race alert trigger ("Race about to start" or "Race has started") to receive race notifications.'
   }
   if (!hasChannel) {
     if (webpushAvailable.value && preferences.value.notify_web_push && pushDevices.value.length === 0) {
@@ -510,16 +537,58 @@ async function removePushDevice(device: PushSubscriptionRecord): Promise<void> {
   }
 }
 
+async function handleToggleScopeChip(
+  sub: UserSubscription,
+  scope: 'races' | 'practice',
+  event: Event,
+): Promise<void> {
+  if (updatingSubscriptionUid.value || unsubscribingUid.value) return
+  const chip = event.currentTarget as M3eFilterChipElement | null
+  if (!chip) return
+
+  const nextSelected = Boolean(chip.selected)
+  const nextRaces = scope === 'races' ? nextSelected : sub.subscribe_races
+  const nextPractice = scope === 'practice' ? nextSelected : sub.subscribe_practice
+
+  if (!nextRaces && !nextPractice) {
+    await handleUnsubscribe(sub)
+    return
+  }
+
+  updatingSubscriptionUid.value = sub.user_uid
+  try {
+    const updated = await userService.updateSubscription(sub.username, {
+      subscribe_races: nextRaces,
+      subscribe_practice: nextPractice,
+    })
+    subscriptions.value = subscriptions.value.map((item) =>
+      item.user_uid === sub.user_uid ? updated : item,
+    )
+  } catch (err) {
+    chip.selected = scope === 'races' ? sub.subscribe_races : sub.subscribe_practice
+    M3eSnackbar.open(
+      err instanceof Error ? err.message : 'Unable to update subscription',
+      { duration: 4000 },
+    )
+  } finally {
+    updatingSubscriptionUid.value = null
+  }
+}
+
 async function handleUnsubscribe(sub: UserSubscription): Promise<void> {
   if (unsubscribingUid.value) return
   unsubscribingUid.value = sub.user_uid
+  const previousPrefs: SubscriptionPreferencesPayload = {
+    subscribe_races: sub.subscribe_races,
+    subscribe_practice: sub.subscribe_practice,
+  }
   try {
     await userService.unsubscribeFromUser(sub.username)
     subscriptions.value = subscriptions.value.filter((item) => item.user_uid !== sub.user_uid)
     M3eSnackbar.open(`Unsubscribed from ${getUserDisplayName(sub)}`, 'Undo', {
       duration: 4500,
       actionCallback: () => {
-        void undoUnsubscribe(sub.username)
+        void undoUnsubscribe(sub.username, previousPrefs)
       },
     })
   } catch (err) {
@@ -532,9 +601,12 @@ async function handleUnsubscribe(sub: UserSubscription): Promise<void> {
   }
 }
 
-async function undoUnsubscribe(username: string): Promise<void> {
+async function undoUnsubscribe(
+  username: string,
+  prefs: SubscriptionPreferencesPayload,
+): Promise<void> {
   try {
-    const restored = await userService.subscribeToUser(username)
+    const restored = await userService.subscribeToUser(username, prefs)
     subscriptions.value = [
       restored,
       ...subscriptions.value.filter((item) => item.user_uid !== restored.user_uid),
@@ -710,9 +782,29 @@ function formatDeviceMeta(device: PushSubscriptionRecord): string {
 
 .subscription-row-trailing {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem;
+  justify-content: flex-end;
+  gap: 0.375rem;
   padding-inline-end: 0.5rem;
+}
+
+.subscription-scope-chips {
+  display: inline-flex;
+  align-items: center;
+}
+
+@media (max-width: 599.98px) {
+  .subscription-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.25rem;
+    padding-bottom: 0.5rem;
+  }
+
+  .subscription-row-trailing {
+    justify-content: flex-start;
+    padding-inline-start: 1rem;
+  }
 }
 
 .state-center {

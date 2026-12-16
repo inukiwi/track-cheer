@@ -126,7 +126,14 @@ export const raceService = {
   },
 
   async createRace(payload: RaceCreatePayload): Promise<Race> {
-    const body: RaceCreatePayload = { name: payload.name.trim() }
+    const body: RaceCreatePayload = {}
+    const trimmedName = payload.name?.trim()
+    if (trimmedName) {
+      body.name = trimmedName
+    }
+    if (payload.session_type !== undefined) {
+      body.session_type = payload.session_type
+    }
     if (payload.scheduled_start_at !== undefined) {
       body.scheduled_start_at = payload.scheduled_start_at
     }

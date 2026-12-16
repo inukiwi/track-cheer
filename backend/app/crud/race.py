@@ -15,7 +15,7 @@ from app.crud import cheer as crud_cheer
 from app.lib.slugs import pick_unique_slug, slugify_race_name
 from app.lib.telemetry import compute_sequence_gaps
 from app.models.cheer import CheerMessage
-from app.models.race import Race, RaceStatus
+from app.models.race import Race, RaceSessionType, RaceStatus
 from app.models.telemetry import RaceGpsPoint, RaceHrPoint, TelemetryBatch
 from app.models.user import User
 from app.schemas.race import (
@@ -113,12 +113,19 @@ async def create_race(
             else set()
         )
         slug = pick_unique_slug(base_slug, existing_slugs)
+        name = race_data.name or (
+            "Practice Session"
+            if race_data.session_type == RaceSessionType.PRACTICE
+            else "Untitled Race"
+        )
         db_race = Race(
-            name=race_data.name,
+            name=name,
             slug=slug,
+            session_type=race_data.session_type.value,
             user_uid=user_uid,
             status=RaceStatus.INACTIVE.value,
             scheduled_start_at=race_data.scheduled_start_at,
+            created_at=datetime.now(UTC),
         )
         db.add(db_race)
         try:
@@ -149,7 +156,7 @@ async def get_race_metadata(db: AsyncSession, race_uid: uuid.UUID) -> Race | Non
     """Load only minimal ownership & status columns for authorization checks."""
     stmt = (
         select(Race)
-        .options(load_only(Race.uid, Race.user_uid, Race.status))
+        .options(load_only(Race.uid, Race.user_uid, Race.status, Race.session_type))
         .where(Race.uid == race_uid)
     )
     result = await db.execute(stmt)
@@ -291,6 +298,7 @@ async def list_public_races_for_user(
         select(Race)
         .options(*_race_summary_options())
         .where(Race.user_uid == user_uid)
+        .where(Race.session_type == RaceSessionType.RACE.value)
         .order_by(
             status_rank.asc(),
             Race.scheduled_start_at.asc().nullslast(),
@@ -411,6 +419,7 @@ async def claim_starting_soon_races(db: AsyncSession, lead_minutes: int) -> list
     horizon = now + timedelta(minutes=lead_minutes)
     stmt = (
         update(Race)
+        .where(Race.session_type == RaceSessionType.RACE.value)
         .where(Race.status == RaceStatus.INACTIVE.value)
         .where(Race.scheduled_start_at.is_not(None))
         .where(Race.scheduled_start_at > now)
@@ -694,3 +703,33 @@ async def delete_race(db: AsyncSession, race_uid: uuid.UUID) -> bool:
     if deleted:
         await db.commit()
     return deleted
+
+
+async def delete_expired_practice_sessions(
+    db: AsyncSession,
+    retention_hours: int,
+) -> tuple[list[uuid.UUID], list[str]]:
+    """
+    Delete practice sessions inactive for at least retention_hours and return
+    their deleted UIDs alongside any cheer audio filenames to remove from disk.
+    """
+    cutoff = datetime.now(UTC) - timedelta(hours=retention_hours)
+    expired_stmt = select(Race.uid).where(
+        Race.session_type == RaceSessionType.PRACTICE.value,
+        func.coalesce(Race.last_telemetry_at, Race.created_at) <= cutoff,
+    )
+    expired_uids = list((await db.execute(expired_stmt)).scalars().all())
+    if not expired_uids:
+        return [], []
+
+    audio_stmt = select(CheerMessage.audio_filename).where(
+        CheerMessage.race_uid.in_(expired_uids),
+        CheerMessage.audio_filename.is_not(None),
+    )
+    audio_filenames = [name for name in (await db.execute(audio_stmt)).scalars().all() if name]
+
+    delete_stmt = delete(Race).where(Race.uid.in_(expired_uids)).returning(Race.uid)
+    deleted_uids = list((await db.execute(delete_stmt)).scalars().all())
+    if deleted_uids:
+        await db.commit()
+    return deleted_uids, audio_filenames

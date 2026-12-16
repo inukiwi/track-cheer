@@ -48,6 +48,7 @@ export interface AppConfig {
   webpush_enabled: boolean
   vapid_public_key: string | null
   prerace_notification_minutes: number
+  practice_retention_hours?: number
 }
 
 export interface SubscribedRaceSummary {
@@ -58,10 +59,17 @@ export interface SubscribedRaceSummary {
   scheduled_start_at: string | null
 }
 
+export interface SubscriptionPreferencesPayload {
+  subscribe_races: boolean
+  subscribe_practice: boolean
+}
+
 export interface UserSubscription {
   user_uid: string
   username: string
   display_name: string | null
+  subscribe_races: boolean
+  subscribe_practice: boolean
   created_at: string
   live_race: SubscribedRaceSummary | null
   next_scheduled_race: SubscribedRaceSummary | null
@@ -73,6 +81,8 @@ export interface PublicUserProfile {
   display_name: string | null
   subscriber_count: number
   is_subscribed: boolean
+  subscribe_races: boolean
+  subscribe_practice: boolean
   is_self: boolean
   races: Race[]
 }

@@ -8,12 +8,12 @@
   >
     <span slot="header" class="dialog-title">
       <m3e-icon class="dialog-title-icon" name="delete" optical-size="36" />
-      <span>Delete race?</span>
+      <span>{{ isPractice ? 'Delete practice session?' : 'Delete race?' }}</span>
     </span>
 
     <div class="dialog-body">
       <p class="dialog-message">
-        Delete <strong>{{ targetRace?.name || 'this race' }}</strong>? This permanently removes the race, its recorded telemetry, and all cheer messages.
+        Delete <strong>{{ targetRace?.name || (isPractice ? 'this practice session' : 'this race') }}</strong>? This permanently removes the {{ isPractice ? 'practice session' : 'race' }}, its recorded telemetry, and all cheer messages.
       </p>
 
       <m3e-callout v-if="errorMessage" variant="error">
@@ -43,7 +43,7 @@
 import type { M3eDialogElement } from '@m3e/web/dialog'
 import type { Race } from '@/types/race'
 import { M3eSnackbar } from '@m3e/web/snackbar'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { raceService } from '@/services/race'
 
 const emit = defineEmits<{
@@ -54,6 +54,7 @@ const dialogRef = ref<M3eDialogElement | null>(null)
 const targetRace = ref<Race | null>(null)
 const deleting = ref(false)
 const errorMessage = ref('')
+const isPractice = computed(() => targetRace.value?.session_type === 'practice')
 
 async function open(race: Race): Promise<void> {
   targetRace.value = race
@@ -84,9 +85,16 @@ async function confirmDelete(): Promise<void> {
     await raceService.deleteRace(race.uid)
     emit('deleted', race.uid)
     await dialogRef.value?.hide('deleted')
-    M3eSnackbar.open('Race deleted', { duration: 3500 })
+    M3eSnackbar.open(isPractice.value ? 'Practice session deleted' : 'Race deleted', {
+      duration: 3500,
+    })
   } catch (err) {
-    errorMessage.value = err instanceof Error ? err.message : 'Unable to delete race'
+    errorMessage.value =
+      err instanceof Error
+        ? err.message
+        : isPractice.value
+          ? 'Unable to delete practice session'
+          : 'Unable to delete race'
   } finally {
     deleting.value = false
   }

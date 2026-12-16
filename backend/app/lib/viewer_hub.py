@@ -96,6 +96,16 @@ class RaceViewerHub:
         """Broadcast a single message to all active viewers of a race."""
         await self.broadcast_batch(race_uid, [data])
 
+    async def close_race(self, race_uid: str, code: int = status.WS_1001_GOING_AWAY) -> None:
+        """Close all active WebSocket viewer connections for a specific race."""
+        sockets = list(self.active_viewers.get(race_uid, ()))
+        for ws in sockets:
+            try:
+                await ws.close(code=code)
+            except Exception:
+                pass
+            self.disconnect(ws, race_uid)
+
     async def close_all(self) -> None:
         """Close all active WebSocket viewer connections during graceful shutdown."""
         for race_uid, sockets in list(self.active_viewers.items()):

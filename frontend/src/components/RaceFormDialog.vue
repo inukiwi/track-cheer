@@ -9,10 +9,10 @@
     <span slot="header" class="dialog-title">
       <m3e-icon
         class="dialog-title-icon"
-        :name="mode === 'create' ? 'add_circle' : 'edit'"
+        :name="dialogHeaderIcon"
         optical-size="36"
       />
-      <span>{{ mode === 'create' ? 'Create Race' : 'Edit Race' }}</span>
+      <span>{{ dialogHeaderTitle }}</span>
     </span>
 
     <div class="dialog-body">
@@ -48,23 +48,37 @@
               :error="Boolean(nameError)"
               variant="outlined"
             >
-              <label slot="label" for="race-name-input">Race name</label>
+              <label slot="label" for="race-name-input">
+                {{ isPractice ? 'Session name (optional)' : 'Race name' }}
+              </label>
               <input
                 id="race-name-input"
                 v-model="name"
                 :disabled="submitting"
                 :maxlength="MAX_RACE_NAME_LENGTH"
-                pattern=".*\S.*"
-                placeholder="e.g. Amsterdam Marathon"
-                required
+                :pattern="isPractice ? undefined : '.*\\S.*'"
+                :placeholder="isPractice ? 'Practice Session' : 'e.g. Amsterdam Marathon'"
+                :required="!isPractice"
                 type="text"
                 @input="handleNameInput"
               >
-              <span slot="hint">{{ trimmedName.length }} / {{ MAX_RACE_NAME_LENGTH }}</span>
+              <span slot="hint">
+                {{
+                  isPractice
+                    ? `Defaults to Practice Session · ${trimmedName.length} / ${MAX_RACE_NAME_LENGTH}`
+                    : `${trimmedName.length} / ${MAX_RACE_NAME_LENGTH}`
+                }}
+              </span>
               <span slot="error">{{ nameError || 'Please enter a race name' }}</span>
             </m3e-form-field>
 
-            <div class="schedule-section">
+            <m3e-callout v-if="isPractice" variant="secondary">
+              <m3e-icon slot="icon" name="bolt" />
+              <span slot="label">Impromptu practice session</span>
+              Starts without a schedule and is automatically removed after {{ practiceRetentionHours }} hours of inactivity.
+            </m3e-callout>
+
+            <div v-if="!isPractice" class="schedule-section">
               <div class="schedule-fields">
                 <m3e-form-field
                   ref="startDateFieldRef"
@@ -290,17 +304,31 @@
               <div slot="content" class="review-list">
                 <div class="review-row">
                   <span class="review-label">Name</span>
-                  <span class="review-value">{{ trimmedName || '—' }}</span>
+                  <span class="review-value">
+                    {{ trimmedName || (isPractice ? 'Practice Session' : '—') }}
+                  </span>
                 </div>
 
                 <m3e-divider />
 
-                <div class="review-row">
-                  <span class="review-label">Scheduled start</span>
-                  <span class="review-value">{{ reviewScheduledStart }}</span>
-                </div>
+                <template v-if="!isPractice">
+                  <div class="review-row">
+                    <span class="review-label">Scheduled start</span>
+                    <span class="review-value">{{ reviewScheduledStart }}</span>
+                  </div>
 
-                <m3e-divider />
+                  <m3e-divider />
+                </template>
+                <template v-else>
+                  <div class="review-row">
+                    <span class="review-label">Retention</span>
+                    <span class="review-value">
+                      Removed after {{ practiceRetentionHours }}h of inactivity
+                    </span>
+                  </div>
+
+                  <m3e-divider />
+                </template>
 
                 <div class="review-row">
                   <span class="review-label">Planned route</span>
@@ -316,7 +344,11 @@
 
             <m3e-callout v-if="createdRaceWithoutGpx" variant="warning">
               <m3e-icon slot="icon" name="info" />
-              The race was created, but uploading the GPX route failed. You can retry the upload or keep the race without a route.
+              {{
+                isPractice
+                  ? 'The practice session was created, but uploading the GPX route failed. You can retry the upload or keep it without a route.'
+                  : 'The race was created, but uploading the GPX route failed. You can retry the upload or keep the race without a route.'
+              }}
             </m3e-callout>
           </div>
         </m3e-step-panel>
@@ -380,11 +412,13 @@ import type { M3eTimepickerElement } from '@m3e/web/timepicker'
 import type {
   GpxRoutePreview,
   Race,
+  RaceSessionType,
   RaceUpdatePayload,
   RouteCoordinate,
 } from '@/types/race'
 import { computed, nextTick, ref } from 'vue'
 import { raceService } from '@/services/race'
+import { useConfigStore } from '@/stores/config'
 import { MAX_RACE_NAME_LENGTH } from '@/types/race'
 import { formatFileSize, parseGpxRoutePreview, validateGpxFile } from '@/utils/gpx'
 import {
@@ -412,10 +446,25 @@ const startDatepickerRef = ref<M3eDatepickerElement | null>(null)
 const startTimepickerRef = ref<M3eTimepickerElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
+const configStore = useConfigStore()
 const mode = ref<DialogMode>('create')
+const sessionType = ref<RaceSessionType>('race')
 const activeStep = ref(0)
 const editingRace = ref<Race | null>(null)
 const createdRaceWithoutGpx = ref<Race | null>(null)
+
+const isPractice = computed(() => sessionType.value === 'practice')
+const practiceRetentionHours = computed(() => configStore.practiceRetentionHours)
+const dialogHeaderIcon = computed(() => {
+  if (mode.value === 'edit') return 'edit'
+  return isPractice.value ? 'bolt' : 'add_circle'
+})
+const dialogHeaderTitle = computed(() => {
+  if (mode.value === 'edit') {
+    return isPractice.value ? 'Edit Practice Session' : 'Edit Race'
+  }
+  return isPractice.value ? 'Start Practice Session' : 'Create Race'
+})
 
 const name = ref('')
 const nameError = ref('')
@@ -477,20 +526,24 @@ const canSubmit = computed(() => {
   if (
     submitting.value ||
     gpxError.value ||
-    startDateError.value ||
-    startTimeError.value ||
-    !isScheduleComplete.value
+    (!isPractice.value && (startDateError.value || startTimeError.value || !isScheduleComplete.value))
   ) {
     return false
+  }
+  if (isPractice.value) {
+    return trimmedName.value.length <= MAX_RACE_NAME_LENGTH
   }
   return trimmedName.value.length > 0 && trimmedName.value.length <= MAX_RACE_NAME_LENGTH
 })
 
 const submitButtonLabel = computed(() => {
   if (submitting.value) {
-    return mode.value === 'create' ? 'Creating…' : 'Saving…'
+    return mode.value === 'create' ? (isPractice.value ? 'Starting…' : 'Creating…') : 'Saving…'
   }
-  return mode.value === 'create' ? 'Create race' : 'Save changes'
+  if (mode.value === 'create') {
+    return isPractice.value ? 'Start practice' : 'Create race'
+  }
+  return 'Save changes'
 })
 
 function formatGpxPreviewSummary(preview: GpxRoutePreview): string {
@@ -539,6 +592,7 @@ function resetFormState(): void {
 
 async function openCreate(): Promise<void> {
   mode.value = 'create'
+  sessionType.value = 'race'
   resetFormState()
   await dialogRef.value?.show()
   await nextTick()
@@ -547,12 +601,23 @@ async function openCreate(): Promise<void> {
   nameFieldRef.value?.notifyControlStateChange(false)
 }
 
+async function openCreatePractice(): Promise<void> {
+  mode.value = 'create'
+  sessionType.value = 'practice'
+  resetFormState()
+  await dialogRef.value?.show()
+  await nextTick()
+  resetStepperToFirstStep()
+  nameFieldRef.value?.notifyControlStateChange(false)
+}
+
 async function openEdit(race: Race): Promise<void> {
   mode.value = 'edit'
+  sessionType.value = race.session_type ?? 'race'
   resetFormState()
   editingRace.value = race
   name.value = race.name
-  const parsed = parseScheduledStart(race.scheduled_start_at)
+  const parsed = isPractice.value ? null : parseScheduledStart(race.scheduled_start_at)
   startDate.value = parsed
   startTime.value = parsed
   existingRoute.value = race.route ?? []
@@ -586,18 +651,20 @@ function handleDialogClosed(): void {
 function validateDetailsStep(): boolean {
   const trimmed = trimmedName.value
   let error = ''
-  if (trimmed.length === 0) {
+  if (!isPractice.value && trimmed.length === 0) {
     error = 'Please enter a race name'
   } else if (trimmed.length > MAX_RACE_NAME_LENGTH) {
-    error = `Race name cannot exceed ${MAX_RACE_NAME_LENGTH} characters`
+    error = `Name cannot exceed ${MAX_RACE_NAME_LENGTH} characters`
   }
 
   let dateErr = ''
   let timeErr = ''
-  if (startDate.value !== null && startTime.value === null) {
-    timeErr = 'Please enter a start time'
-  } else if (startTime.value !== null && startDate.value === null) {
-    dateErr = 'Please enter a start date'
+  if (!isPractice.value) {
+    if (startDate.value !== null && startTime.value === null) {
+      timeErr = 'Please enter a start time'
+    } else if (startTime.value !== null && startDate.value === null) {
+      dateErr = 'Please enter a start date'
+    }
   }
 
   nameError.value = error
@@ -802,10 +869,18 @@ async function handleSubmit(): Promise<void> {
     if (mode.value === 'create') {
       let currentRace = createdRaceWithoutGpx.value
       if (!currentRace) {
-        currentRace = await raceService.createRace({
-          name: trimmedName.value,
-          scheduled_start_at: scheduledStartIso.value,
-        })
+        currentRace = await raceService.createRace(
+          isPractice.value
+            ? {
+                session_type: 'practice',
+                name: trimmedName.value || undefined,
+              }
+            : {
+                session_type: 'race',
+                name: trimmedName.value,
+                scheduled_start_at: scheduledStartIso.value,
+              },
+        )
       }
 
       if (selectedFile.value) {
@@ -830,12 +905,16 @@ async function handleSubmit(): Promise<void> {
 
     let currentRace = original
     const updatePayload: RaceUpdatePayload = {}
-    if (trimmedName.value !== original.name) {
-      updatePayload.name = trimmedName.value
+    const nextName = isPractice.value ? trimmedName.value || 'Practice Session' : trimmedName.value
+    if (nextName !== original.name) {
+      updatePayload.name = nextName
     }
-    const originalScheduledIso = parseScheduledStart(original.scheduled_start_at)?.toISOString() ?? null
-    if (scheduledStartIso.value !== originalScheduledIso) {
-      updatePayload.scheduled_start_at = scheduledStartIso.value
+    if (!isPractice.value) {
+      const originalScheduledIso =
+        parseScheduledStart(original.scheduled_start_at)?.toISOString() ?? null
+      if (scheduledStartIso.value !== originalScheduledIso) {
+        updatePayload.scheduled_start_at = scheduledStartIso.value
+      }
     }
 
     if (updatePayload.name !== undefined || updatePayload.scheduled_start_at !== undefined) {
@@ -857,7 +936,7 @@ async function handleSubmit(): Promise<void> {
   }
 }
 
-defineExpose({ openCreate, openEdit, close })
+defineExpose({ openCreate, openCreatePractice, openEdit, close })
 </script>
 
 <style scoped>

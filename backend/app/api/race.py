@@ -17,7 +17,7 @@ from app.lib.gpx import extract_route_from_gpx, is_gpx_filename
 from app.lib.notifications import notifications_enabled, schedule_race_notification
 from app.lib.telemetry import build_status_event, build_telemetry_events, normalize_telemetry_batch
 from app.lib.viewer_hub import viewer_hub
-from app.models.race import RaceStatus
+from app.models.race import RaceSessionType, RaceStatus
 from app.schemas.cheer import CheerResponse
 from app.schemas.race import (
     RaceCreate,
@@ -328,6 +328,16 @@ async def update_race(
 ):
     """Endpoint to update an existing race session."""
     previous_status = owned_race.status
+    if (
+        owned_race.session_type == RaceSessionType.PRACTICE.value
+        and "scheduled_start_at" in race.model_fields_set
+        and race.scheduled_start_at is not None
+    ):
+        raise AppError(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Practice sessions cannot have a scheduled start time",
+            code="VALIDATION_ERROR",
+        )
 
     updated_race = await crud_race.update_race(db=db, race_uid=race_uid, race_data=race)
     if not updated_race:
@@ -366,4 +376,5 @@ async def delete_race(
             code="RACE_NOT_FOUND",
         )
 
+    await viewer_hub.close_race(str(race_uid), code=4004)
     await delete_cheer_audio_files(audio_filenames)

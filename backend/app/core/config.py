@@ -80,6 +80,7 @@ class Settings(BaseSettings):
     prerace_notification_minutes: int = Field(default=15, ge=1, le=1440)
 
     telemetry_timeout_seconds: int = Field(default=15 * 60, ge=10)
+    practice_session_retention_hours: int = Field(default=24, ge=1, le=720)
     max_telemetry_batch_size: int = Field(default=5_000, ge=1)
 
     cheer_text_max_length: int = Field(default=140, ge=1)

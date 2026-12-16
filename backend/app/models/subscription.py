@@ -2,6 +2,7 @@ import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -10,6 +11,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -31,6 +33,10 @@ class UserSubscription(Base):
             "subscriber_uid <> subscribed_user_uid",
             name="ck_user_subscriptions_no_self",
         ),
+        CheckConstraint(
+            "subscribe_races OR subscribe_practice",
+            name="ck_user_subscriptions_any_enabled",
+        ),
         Index("ix_user_subscriptions_subscribed_user_uid", "subscribed_user_uid"),
         Index("ix_user_subscriptions_subscriber_created", "subscriber_uid", "created_at"),
     )
@@ -45,6 +51,18 @@ class UserSubscription(Base):
         UUID(as_uuid=True),
         ForeignKey("users.uid", ondelete="CASCADE"),
         nullable=False,
+    )
+    subscribe_races: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
+    )
+    subscribe_practice: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

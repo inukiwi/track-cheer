@@ -31,7 +31,9 @@ from app.schemas.user import (
     SubscribedRaceSummary,
     UserPasswordChange,
     UserResponse,
+    UserSubscriptionCreate,
     UserSubscriptionResponse,
+    UserSubscriptionUpdate,
     UserUpdate,
 )
 
@@ -53,6 +55,8 @@ def _to_subscription_response(item: crud_user.UserSubscriptionInfo) -> UserSubsc
         user_uid=item.user_uid,
         username=item.username,
         display_name=item.display_name,
+        subscribe_races=item.subscribe_races,
+        subscribe_practice=item.subscribe_practice,
         created_at=item.created_at,
         live_race=(
             SubscribedRaceSummary.model_validate(item.live_race)
@@ -271,6 +275,7 @@ async def subscribe_to_user(
     username: str,
     db: AsyncSessionDependency,
     current_user: CurrentUserDependency,
+    body: UserSubscriptionCreate | None = None,
 ):
     """Subscribe the current user to notifications for another user."""
     target_user = await crud_user.get_user_by_username(db=db, username=username)
@@ -287,10 +292,74 @@ async def subscribe_to_user(
             code="SELF_SUBSCRIPTION_NOT_ALLOWED",
         )
 
+    subscribe_races = body.subscribe_races if body is not None else True
+    subscribe_practice = body.subscribe_practice if body is not None else False
     item = await crud_user.subscribe_to_user(
         db=db,
         subscriber_uid=current_user.uid,
         subscribed_user=target_user,
+        subscribe_races=subscribe_races,
+        subscribe_practice=subscribe_practice,
+    )
+    return _to_subscription_response(item)
+
+
+@router.patch(
+    "/me/subscriptions/{username}",
+    response_model=UserSubscriptionResponse,
+    dependencies=[subscription_rate_limit],
+)
+async def update_user_subscription(
+    username: str,
+    body: UserSubscriptionUpdate,
+    db: AsyncSessionDependency,
+    current_user: CurrentUserDependency,
+):
+    """Update race/practice subscription flags for an existing followed user."""
+    target_user = await crud_user.get_user_by_username(db=db, username=username)
+    if not _is_publicly_visible_user(target_user) or target_user is None:
+        raise AppError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+            code="USER_NOT_FOUND",
+        )
+
+    existing = await crud_user.get_user_subscription(
+        db=db,
+        subscriber_uid=current_user.uid,
+        subscribed_user_uid=target_user.uid,
+    )
+    if existing is None:
+        raise AppError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Subscription not found",
+            code="SUBSCRIPTION_NOT_FOUND",
+        )
+
+    next_races = (
+        body.subscribe_races if body.subscribe_races is not None else existing.subscribe_races
+    )
+    next_practice = (
+        body.subscribe_practice
+        if body.subscribe_practice is not None
+        else existing.subscribe_practice
+    )
+    if not next_races and not next_practice:
+        raise AppError(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "At least one of subscribe_races or subscribe_practice must be true; "
+                "use DELETE to unsubscribe"
+            ),
+            code="VALIDATION_ERROR",
+        )
+
+    item = await crud_user.subscribe_to_user(
+        db=db,
+        subscriber_uid=current_user.uid,
+        subscribed_user=target_user,
+        subscribe_races=next_races,
+        subscribe_practice=next_practice,
     )
     return _to_subscription_response(item)
 
@@ -435,14 +504,14 @@ async def get_public_user_profile(
         )
 
     is_self = current_user is not None and current_user.uid == target_user.uid
-    is_subscribed = (
-        await crud_user.is_subscribed_to_user(
+    sub = (
+        await crud_user.get_user_subscription(
             db=db,
             subscriber_uid=current_user.uid,
             subscribed_user_uid=target_user.uid,
         )
         if current_user is not None and not is_self
-        else False
+        else None
     )
     subscriber_count = await crud_user.count_user_subscribers(db=db, user_uid=target_user.uid)
     races = await crud_race.list_public_races_for_user(db=db, user_uid=target_user.uid)
@@ -452,7 +521,9 @@ async def get_public_user_profile(
         username=target_user.username,
         display_name=target_user.display_name,
         subscriber_count=subscriber_count,
-        is_subscribed=is_subscribed,
+        is_subscribed=sub is not None,
+        subscribe_races=sub.subscribe_races if sub is not None else False,
+        subscribe_practice=sub.subscribe_practice if sub is not None else False,
         is_self=is_self,
         races=[RaceResponse.model_validate(race) for race in races],
     )

@@ -396,6 +396,7 @@ async def test_app_config_returns_capabilities(monkeypatch):
         monkeypatch.setattr(settings, "webpush_enabled", False)
         monkeypatch.setattr(settings, "vapid_public_key", "")
         monkeypatch.setattr(settings, "prerace_notification_minutes", 15)
+        monkeypatch.setattr(settings, "practice_session_retention_hours", 24)
         enabled_resp = await client.get("/api/config")
 
         monkeypatch.setattr(settings, "allow_registration", False)
@@ -403,6 +404,7 @@ async def test_app_config_returns_capabilities(monkeypatch):
         monkeypatch.setattr(settings, "webpush_enabled", True)
         monkeypatch.setattr(settings, "vapid_public_key", "BTestPublicKey")
         monkeypatch.setattr(settings, "prerace_notification_minutes", 30)
+        monkeypatch.setattr(settings, "practice_session_retention_hours", 48)
         disabled_resp = await client.get("/api/config")
 
     assert enabled_resp.status_code == 200
@@ -413,6 +415,7 @@ async def test_app_config_returns_capabilities(monkeypatch):
         "webpush_enabled": False,
         "vapid_public_key": None,
         "prerace_notification_minutes": 15,
+        "practice_retention_hours": 24,
     }
     assert disabled_resp.status_code == 200
     assert disabled_resp.json() == {
@@ -422,6 +425,7 @@ async def test_app_config_returns_capabilities(monkeypatch):
         "webpush_enabled": True,
         "vapid_public_key": "BTestPublicKey",
         "prerace_notification_minutes": 30,
+        "practice_retention_hours": 48,
     }
 
 

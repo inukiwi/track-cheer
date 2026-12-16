@@ -74,10 +74,28 @@ class SubscribedRaceSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class UserSubscriptionCreate(BaseModel):
+    subscribe_races: bool = True
+    subscribe_practice: bool = False
+
+    @model_validator(mode="after")
+    def validate_any_enabled(self) -> "UserSubscriptionCreate":
+        if not self.subscribe_races and not self.subscribe_practice:
+            raise ValueError("At least one of subscribe_races or subscribe_practice must be true")
+        return self
+
+
+class UserSubscriptionUpdate(BaseModel):
+    subscribe_races: bool | None = None
+    subscribe_practice: bool | None = None
+
+
 class UserSubscriptionResponse(BaseModel):
     user_uid: uuid.UUID
     username: str
     display_name: str | None = None
+    subscribe_races: bool = True
+    subscribe_practice: bool = False
     created_at: datetime
     live_race: SubscribedRaceSummary | None = None
     next_scheduled_race: SubscribedRaceSummary | None = None
@@ -89,6 +107,8 @@ class PublicUserProfileResponse(BaseModel):
     display_name: str | None = None
     subscriber_count: int = 0
     is_subscribed: bool = False
+    subscribe_races: bool = False
+    subscribe_practice: bool = False
     is_self: bool = False
     races: list[RaceResponse] = Field(default_factory=list)
 

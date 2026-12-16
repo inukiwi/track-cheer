@@ -303,3 +303,39 @@ async def send_race_started_email(
         footer=footer,
     )
     await send_email(to_email=to_email, subject=subject, text_body=text_body, html_body=html_body)
+
+
+async def send_practice_started_email(
+    *,
+    to_email: str,
+    recipient_name: str,
+    owner_name: str,
+    race_name: str,
+    race_url: str,
+) -> None:
+    """Send an email notification when a subscribed user starts a practice session."""
+    subject = f'{owner_name} started a practice session: "{race_name}"'
+    intro = (
+        f'{owner_name} just started a practice session ("{race_name}"). '
+        "Follow along live and send a cheer!"
+    )
+    subscriptions_url = f"{settings.app_base_url}/subscriptions"
+    footer = (
+        f"You received this because you are subscribed to {owner_name}'s practice sessions "
+        f"on Track & Cheer. Manage your subscriptions at {subscriptions_url}"
+    )
+    text_body = (
+        f"Hi {recipient_name},\n\n"
+        f"{intro}\n\n"
+        f"Watch live:\n{race_url}\n\n"
+        f"{footer}\n"
+    )
+    html_body = _render_html_email(
+        heading=f"{owner_name} is live!",
+        greeting_name=recipient_name,
+        intro=intro,
+        button_label="Watch live",
+        action_url=race_url,
+        footer=footer,
+    )
+    await send_email(to_email=to_email, subject=subject, text_body=text_body, html_body=html_body)

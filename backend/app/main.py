@@ -100,6 +100,7 @@ async def get_app_config():
         webpush_enabled=settings.webpush_enabled,
         vapid_public_key=settings.vapid_public_key if settings.webpush_enabled else None,
         prerace_notification_minutes=settings.prerace_notification_minutes,
+        practice_retention_hours=settings.practice_session_retention_hours,
     )
 
 

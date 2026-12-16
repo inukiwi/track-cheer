@@ -11,6 +11,7 @@ from app.crud import race as crud_race
 from app.crud import user as crud_user
 from app.lib import email as email_lib
 from app.lib import webpush as webpush_lib
+from app.models.race import RaceSessionType
 
 logger = logging.getLogger("track_cheer.notifications")
 
@@ -73,11 +74,15 @@ def _build_webpush_payload(
     race_path: str,
     event: RaceNotificationEvent,
     minutes_until_start: int,
+    session_type: RaceSessionType = RaceSessionType.RACE,
 ) -> dict[str, Any]:
     if event == "starting_soon":
         timing = "in about a minute" if minutes_until_start <= 1 else f"in ~{minutes_until_start}m"
         title = f"{owner_name}'s race starts soon"
         body = f'"{race_name}" starts {timing}. Tap to follow live.'
+    elif session_type == RaceSessionType.PRACTICE:
+        title = f"{owner_name} started a practice session"
+        body = f'"{race_name}" is now live. Tap to watch and cheer!'
     else:
         title = f"{owner_name} started a race"
         body = f'"{race_name}" is now live. Tap to watch and cheer!'
@@ -89,6 +94,7 @@ def _build_webpush_payload(
         "tag": f"race-{race_uid}-{event}",
         "race_uid": str(race_uid),
         "event": event,
+        "session_type": session_type.value,
     }
 
 
@@ -105,10 +111,15 @@ async def dispatch_race_notification(
         if race is None or race.user_uid is None or race.user is None:
             return
 
+        session_type = RaceSessionType(race.session_type)
+        if event == "starting_soon" and session_type == RaceSessionType.PRACTICE:
+            return
+
         targets = await crud_user.list_notification_targets_for_user(
             db,
             race.user_uid,
             event,
+            session_type=session_type,
             email_enabled=settings.email_enabled,
             webpush_enabled=settings.webpush_enabled,
         )
@@ -128,6 +139,7 @@ async def dispatch_race_notification(
             race_path=race_path,
             event=event,
             minutes_until_start=minutes_until_start,
+            session_type=session_type,
         )
         push_ttl = (
             max(300, settings.prerace_notification_minutes * 60)
@@ -150,6 +162,14 @@ async def dispatch_race_notification(
                             race_name=race.name,
                             race_url=race_url,
                             minutes_until_start=minutes_until_start,
+                        )
+                    elif session_type == RaceSessionType.PRACTICE:
+                        await email_lib.send_practice_started_email(
+                            to_email=target.email,
+                            recipient_name=target.recipient_name,
+                            owner_name=owner_name,
+                            race_name=race.name,
+                            race_url=race_url,
                         )
                     else:
                         await email_lib.send_race_started_email(

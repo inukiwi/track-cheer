@@ -27,7 +27,7 @@ from app.lib.telemetry import (
 )
 from app.main import app
 from app.models.cheer import CheerMessage
-from app.models.race import Race, RaceStatus
+from app.models.race import Race, RaceSessionType, RaceStatus
 from app.models.user import User
 from app.schemas.race import (
     RaceCreate,
@@ -850,3 +850,82 @@ async def test_put_race_sets_and_clears_scheduled_start(monkeypatch):
     assert clear_resp.json()["scheduled_start_at"] is None
     assert "scheduled_start_at" in captured_updates[1].model_fields_set
     assert captured_updates[1].scheduled_start_at is None
+
+
+def test_practice_session_create_schema_defaults_and_rejects_schedule():
+    default_practice = RaceCreate(session_type=RaceSessionType.PRACTICE)
+    assert default_practice.session_type == RaceSessionType.PRACTICE
+    assert default_practice.name == "Practice Session"
+    assert default_practice.scheduled_start_at is None
+
+    named_practice = RaceCreate(session_type=RaceSessionType.PRACTICE, name="  Track Intervals  ")
+    assert named_practice.name == "Track Intervals"
+
+    with pytest.raises(ValidationError):
+        RaceCreate(
+            session_type=RaceSessionType.PRACTICE,
+            name="Scheduled Practice",
+            scheduled_start_at="2026-10-18T09:30:00+02:00",
+        )
+
+
+async def test_post_and_put_practice_session_reject_schedule_and_allow_optional_name(monkeypatch):
+    owner_uid = uuid.uuid4()
+    race_uid = uuid.uuid4()
+    captured: list[RaceCreate] = []
+
+    async def fake_create_race(db, race_data: RaceCreate, user_uid=None):
+        captured.append(race_data)
+        return Race(
+            uid=race_uid,
+            slug="practice-session",
+            name=race_data.name or "Practice Session",
+            session_type=race_data.session_type.value,
+            status=RaceStatus.INACTIVE.value,
+            user_uid=user_uid,
+            route=[],
+        )
+
+    app.dependency_overrides[get_db_session] = lambda: AsyncMock()
+    app.dependency_overrides[get_current_user] = lambda: User(
+        uid=owner_uid,
+        username="Owner",
+        email="owner@example.com",
+        hashed_password="x",
+        is_active=True,
+    )
+    monkeypatch.setattr(crud_race, "create_race", fake_create_race)
+    monkeypatch.setattr(
+        crud_race,
+        "get_race_metadata",
+        AsyncMock(
+            return_value=Race(
+                uid=race_uid,
+                user_uid=owner_uid,
+                status=RaceStatus.INACTIVE.value,
+                session_type=RaceSessionType.PRACTICE.value,
+            )
+        ),
+    )
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        create_resp = await client.post("/api/race/", json={"session_type": "practice"})
+        bad_create = await client.post(
+            "/api/race/",
+            json={
+                "session_type": "practice",
+                "scheduled_start_at": "2026-10-18T09:30:00Z",
+            },
+        )
+        bad_put = await client.put(
+            f"/api/race/{race_uid}",
+            json={"scheduled_start_at": "2026-10-18T09:30:00Z"},
+        )
+
+    assert create_resp.status_code == 201
+    assert create_resp.json()["session_type"] == "practice"
+    assert create_resp.json()["name"] == "Practice Session"
+    assert captured[0].session_type == RaceSessionType.PRACTICE
+    assert bad_create.status_code == 422
+    assert bad_put.status_code == 422
+    assert bad_put.json()["code"] == "VALIDATION_ERROR"

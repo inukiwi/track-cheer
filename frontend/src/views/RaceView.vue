@@ -37,6 +37,10 @@
           <m3e-icon slot="icon" name="person" />
           {{ raceOwnerLabel }}
         </m3e-assist-chip>
+        <m3e-chip v-if="isPractice" variant="outlined">
+          <m3e-icon slot="icon" name="bolt" />
+          Practice · {{ practiceRetentionHours }}h auto-remove
+        </m3e-chip>
         <m3e-chip variant="outlined">
           <m3e-icon slot="icon" :name="statusIcon(race.status, metrics.hasStarted)" />
           {{ formatStatus(race.status, metrics.hasStarted) }}
@@ -45,6 +49,16 @@
           <m3e-icon slot="icon" name="event" />
           {{ scheduledStartLabel }}
         </m3e-chip>
+        <SubscriptionControl
+          v-if="canSubscribeToOwner && race.username"
+          :display-name="raceOwnerLabel"
+          :default-scope="isPractice ? 'practice' : 'races'"
+          :is-subscribed="ownerSubscription.is_subscribed"
+          :subscribe-practice="ownerSubscription.subscribe_practice"
+          :subscribe-races="ownerSubscription.subscribe_races"
+          :username="race.username"
+          @updated="handleOwnerSubscriptionUpdated"
+        />
       </div>
 
       <div v-if="metrics.progressPct !== null" class="race-header-actions">
@@ -176,13 +190,17 @@ import type {
   RaceViewerEvent,
   ViewerConnectionState,
 } from '@/types/race'
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import CheerDialog from '@/components/CheerDialog.vue'
 import RaceDetailsDrawer from '@/components/RaceDetailsDrawer.vue'
 import RaceMap from '@/components/RaceMap.vue'
+import type { SubscriptionControlState } from '@/components/SubscriptionControl.vue'
+import SubscriptionControl from '@/components/SubscriptionControl.vue'
 import { raceService } from '@/services/race'
+import { userService } from '@/services/user'
 import { useAuthStore } from '@/stores/auth'
+import { useConfigStore } from '@/stores/config'
 import { formatScheduledStart } from '@/utils/race'
 import { getUserDisplayName, getUserProfileRoute } from '@/utils/user'
 import {
@@ -204,10 +222,33 @@ import {
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const configStore = useConfigStore()
 
 const cheerDialogRef = ref<InstanceType<typeof CheerDialog> | null>(null)
+const isPractice = computed(() => race.value?.session_type === 'practice')
+const practiceRetentionHours = computed(() => configStore.practiceRetentionHours)
 const isRaceFinished = computed(() => race.value?.status === 'finished')
 const scheduledStartLabel = computed(() => formatScheduledStart(race.value?.scheduled_start_at))
+const isOwnRace = computed(() =>
+  Boolean(authStore.user?.uid && race.value?.user_uid && authStore.user.uid === race.value.user_uid),
+)
+const canSubscribeToOwner = computed(() =>
+  Boolean(authStore.isAuthenticated && race.value?.username && !isOwnRace.value && ownerSubscriptionLoaded.value),
+)
+const ownerSubscriptionLoaded = ref(false)
+const ownerSubscription = ref<SubscriptionControlState>({
+  is_subscribed: false,
+  subscribe_races: false,
+  subscribe_practice: false,
+})
+
+function handleOwnerSubscriptionUpdated(next: SubscriptionControlState): void {
+  ownerSubscription.value = next
+}
+
+onMounted(() => {
+  void configStore.loadConfig().catch(() => {})
+})
 const raceOwnerLabel = computed(() => {
   if (!race.value?.username) return ''
   return getUserDisplayName({
@@ -381,6 +422,8 @@ async function loadRace(target: RaceRouteTarget): Promise<void> {
   loading.value = true
   errorMessage.value = ''
   race.value = null
+  ownerSubscriptionLoaded.value = false
+  ownerSubscription.value = { is_subscribed: false, subscribe_races: false, subscribe_practice: false }
   gpsPoints.value = []
   hrPoints.value = []
   lastUpdateMs.value = null
@@ -474,6 +517,25 @@ async function loadRace(target: RaceRouteTarget): Promise<void> {
 
     const telemetry = await raceService.getRaceTelemetry(raceUid)
     if (seq !== loadSequence) return
+
+    if (
+      authStore.isAuthenticated &&
+      raceData.username &&
+      raceData.user_uid !== authStore.user?.uid
+    ) {
+      void userService
+        .getPublicProfile(raceData.username, true)
+        .then((profileData) => {
+          if (seq !== loadSequence) return
+          ownerSubscription.value = {
+            is_subscribed: profileData.is_subscribed,
+            subscribe_races: profileData.subscribe_races,
+            subscribe_practice: profileData.subscribe_practice,
+          }
+          ownerSubscriptionLoaded.value = true
+        })
+        .catch(() => {})
+    }
 
     const { gps, hr } = sortAndNormalizeTelemetry(telemetry.gps_data, telemetry.hr_data)
     race.value = raceData

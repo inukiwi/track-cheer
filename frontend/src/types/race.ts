@@ -1,9 +1,11 @@
 export type RaceStatus = 'inactive' | 'active' | 'finished'
+export type RaceSessionType = 'race' | 'practice'
 
 export const MAX_RACE_NAME_LENGTH = 255
 
 export interface RaceCreatePayload {
-  name: string
+  name?: string
+  session_type?: RaceSessionType
   scheduled_start_at?: string | null
 }
 
@@ -30,8 +32,10 @@ export interface Race {
   uid: string
   slug: string
   name: string
+  session_type?: RaceSessionType
   status: RaceStatus
   scheduled_start_at?: string | null
+  created_at?: string | null
   last_telemetry_at?: string | null
   wearable_battery_pct?: number | null
   phone_battery_pct?: number | null

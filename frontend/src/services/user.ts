@@ -6,6 +6,7 @@ import type {
   PublicUserProfile,
   PushSubscriptionCreatePayload,
   PushSubscriptionRecord,
+  SubscriptionPreferencesPayload,
   TokenPair,
   UpdateProfilePayload,
   User,
@@ -76,10 +77,28 @@ export const userService = {
     return authFetch<UserSubscription[]>(`${BASE_URL}/me/subscriptions`)
   },
 
-  async subscribeToUser(username: string): Promise<UserSubscription> {
+  async subscribeToUser(
+    username: string,
+    prefs?: SubscriptionPreferencesPayload,
+  ): Promise<UserSubscription> {
+    const encoded = encodeURIComponent(username.trim())
+    const init: RequestInit = { method: 'POST' }
+    if (prefs) {
+      init.headers = { 'Content-Type': 'application/json' }
+      init.body = JSON.stringify(prefs)
+    }
+    return authFetch<UserSubscription>(`${BASE_URL}/me/subscriptions/${encoded}`, init)
+  },
+
+  async updateSubscription(
+    username: string,
+    prefs: Partial<SubscriptionPreferencesPayload>,
+  ): Promise<UserSubscription> {
     const encoded = encodeURIComponent(username.trim())
     return authFetch<UserSubscription>(`${BASE_URL}/me/subscriptions/${encoded}`, {
-      method: 'POST',
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(prefs),
     })
   },
 

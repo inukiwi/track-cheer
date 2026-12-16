@@ -3,11 +3,19 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from app.core.config import settings
 from app.lib.validators import NonBlankStr
-from app.models.race import RaceStatus
+from app.models.race import RaceSessionType, RaceStatus
 from app.schemas.cheer import CheerResponse
 
 
@@ -26,10 +34,23 @@ class RouteCoordinate(BaseModel):
 
 
 class RaceCreate(BaseModel):
-    """Data required to create a new race session."""
+    """Data required to create a new race or practice session."""
 
-    name: NonBlankStr = Field(default="Untitled Race", min_length=1, max_length=255)
+    session_type: RaceSessionType = RaceSessionType.RACE
+    name: NonBlankStr | None = Field(default=None, min_length=1, max_length=255)
     scheduled_start_at: UtcDatetime | None = None
+
+    @model_validator(mode="after")
+    def validate_and_default_fields(self) -> "RaceCreate":
+        if self.name is None:
+            self.name = (
+                "Practice Session"
+                if self.session_type == RaceSessionType.PRACTICE
+                else "Untitled Race"
+            )
+        if self.session_type == RaceSessionType.PRACTICE and self.scheduled_start_at is not None:
+            raise ValueError("Practice sessions cannot have a scheduled start time")
+        return self
 
 
 class RaceStatusUpdate(BaseModel):
@@ -52,8 +73,10 @@ class RaceResponse(BaseModel):
     uid: uuid.UUID
     slug: str
     name: str
+    session_type: RaceSessionType = RaceSessionType.RACE
     status: RaceStatus = RaceStatus.INACTIVE
     scheduled_start_at: datetime | None = None
+    created_at: datetime | None = None
     last_telemetry_at: datetime | None = None
     wearable_battery_pct: int | None = Field(default=None, ge=0, le=100)
     phone_battery_pct: int | None = Field(default=None, ge=0, le=100)
@@ -63,6 +86,11 @@ class RaceResponse(BaseModel):
     route: list[RouteCoordinate] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("session_type", mode="before")
+    @classmethod
+    def default_session_type(cls, value: RaceSessionType | str | None) -> RaceSessionType | str:
+        return RaceSessionType.RACE if value is None else value
 
 
 class RaceTelemetryResponse(BaseModel):

@@ -19,6 +19,9 @@ export const useConfigStore = defineStore('config', () => {
   const preraceNotificationMinutes = computed<number>(
     () => config.value?.prerace_notification_minutes ?? 15,
   )
+  const practiceRetentionHours = computed<number>(
+    () => config.value?.practice_retention_hours ?? 24,
+  )
 
   async function loadConfig(force = false): Promise<AppConfig> {
     if (!force && config.value !== null) {
@@ -50,6 +53,7 @@ export const useConfigStore = defineStore('config', () => {
     webpushEnabled,
     vapidPublicKey,
     preraceNotificationMinutes,
+    practiceRetentionHours,
     loadConfig,
   }
 })
