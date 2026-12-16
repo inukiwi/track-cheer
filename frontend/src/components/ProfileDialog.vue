@@ -280,11 +280,13 @@ import type { UpdateProfilePayload } from '@/types/auth'
 import { M3eSnackbar } from '@m3e/web/snackbar'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
+import { useConfigStore } from '@/stores/config'
 import { MAX_DISPLAY_NAME_LENGTH } from '@/types/auth'
 
 type DialogMode = 'profile' | 'password'
 
 const authStore = useAuthStore()
+const configStore = useConfigStore()
 
 const dialogRef = ref<M3eDialogElement | null>(null)
 const profileFormRef = ref<HTMLFormElement | null>(null)
@@ -319,7 +321,7 @@ const normalizedDisplayName = computed(() => displayName.value.trim() || null)
 const normalizedEmail = computed(() => email.value.trim().toLowerCase())
 
 const emailPasswordHint = computed(() =>
-  authStore.emailEnabled
+  configStore.emailEnabled
     ? 'Required to request an email change (a verification link will be sent to the new address)'
     : 'Required to confirm your new email address',
 )
@@ -403,7 +405,7 @@ async function syncProfileFieldStates(): Promise<void> {
 }
 
 async function open(): Promise<void> {
-  void authStore.loadAuthConfig().catch(() => {})
+  void configStore.loadConfig().catch(() => {})
   resetFields(authStore.user?.display_name ?? '', authStore.user?.email ?? '')
   await dialogRef.value?.show()
   await syncProfileFieldStates()

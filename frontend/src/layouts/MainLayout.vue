@@ -65,8 +65,8 @@
         <m3e-nav-menu>
           <m3e-nav-menu-item
             v-for="item in navItems"
-            :key="item.name"
-            :selected="route.name === item.name"
+            :key="item.key"
+            :selected="isNavItemSelected(item)"
           >
             <m3e-icon slot="icon" :name="item.icon" aria-hidden="true" />
             <router-link slot="label" :to="item.to" @click="closeDrawerIfOverlay">
@@ -138,21 +138,55 @@ import { useRoute, useRouter } from 'vue-router'
 import ProfileDialog from '@/components/ProfileDialog.vue'
 import { END_DRAWER_KEY } from '@/composables/useEndDrawer'
 import { useAuthStore } from '@/stores/auth'
+import { formatUsernameForUrl } from '@/utils/user'
 
 interface NavItem {
+  key: string
   name: string
   label: string
   icon: string
   to: string
 }
 
-const navItems: NavItem[] = [
-  { name: 'home', label: 'Home', icon: 'home', to: '/' },
-]
-
 const authStore = useAuthStore()
 const route = useRoute()
 const router = useRouter()
+
+const navItems = computed<NavItem[]>(() => {
+  const items: NavItem[] = [
+    { key: 'home', name: 'home', label: 'Home', icon: 'home', to: '/' },
+    {
+      key: 'subscriptions',
+      name: 'subscriptions',
+      label: 'Subscriptions',
+      icon: 'notifications',
+      to: '/subscriptions',
+    },
+  ]
+  if (authStore.user?.username) {
+    items.push({
+      key: 'my-profile',
+      name: 'user-profile',
+      label: 'My Profile',
+      icon: 'person',
+      to: `/user/${formatUsernameForUrl(authStore.user.username)}`,
+    })
+  }
+  return items
+})
+
+function isNavItemSelected(item: NavItem): boolean {
+  if (item.key === 'my-profile') {
+    const paramUsername = typeof route.params.username === 'string' ? route.params.username : ''
+    const ownUsername = authStore.user?.username ?? ''
+    return (
+      route.name === 'user-profile' &&
+      Boolean(ownUsername) &&
+      paramUsername.trim().toLowerCase() === ownUsername.trim().toLowerCase()
+    )
+  }
+  return route.name === item.name
+}
 
 const drawerContainerRef = ref<M3eDrawerContainerElement | null>(null)
 const profileDialogRef = ref<InstanceType<typeof ProfileDialog> | null>(null)

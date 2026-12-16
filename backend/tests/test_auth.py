@@ -389,27 +389,39 @@ async def test_logout_endpoint_returns_204(monkeypatch):
     revoke_mock.assert_awaited_once()
 
 
-async def test_auth_config_returns_allow_registration(monkeypatch):
+async def test_app_config_returns_capabilities(monkeypatch):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         monkeypatch.setattr(settings, "allow_registration", True)
         monkeypatch.setattr(settings, "email_enabled", False)
-        enabled_resp = await client.get("/api/auth/config")
+        monkeypatch.setattr(settings, "webpush_enabled", False)
+        monkeypatch.setattr(settings, "vapid_public_key", "")
+        monkeypatch.setattr(settings, "prerace_notification_minutes", 15)
+        enabled_resp = await client.get("/api/config")
 
         monkeypatch.setattr(settings, "allow_registration", False)
         monkeypatch.setattr(settings, "email_enabled", True)
-        disabled_resp = await client.get("/api/auth/config")
+        monkeypatch.setattr(settings, "webpush_enabled", True)
+        monkeypatch.setattr(settings, "vapid_public_key", "BTestPublicKey")
+        monkeypatch.setattr(settings, "prerace_notification_minutes", 30)
+        disabled_resp = await client.get("/api/config")
 
     assert enabled_resp.status_code == 200
     assert enabled_resp.json() == {
         "allow_registration": True,
         "email_enabled": False,
         "require_email_verification": False,
+        "webpush_enabled": False,
+        "vapid_public_key": None,
+        "prerace_notification_minutes": 15,
     }
     assert disabled_resp.status_code == 200
     assert disabled_resp.json() == {
         "allow_registration": False,
         "email_enabled": True,
         "require_email_verification": True,
+        "webpush_enabled": True,
+        "vapid_public_key": "BTestPublicKey",
+        "prerace_notification_minutes": 30,
     }
 
 

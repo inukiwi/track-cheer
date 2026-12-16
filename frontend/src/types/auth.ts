@@ -1,3 +1,5 @@
+import type { Race, RaceStatus } from '@/types/race'
+
 export const MAX_DISPLAY_NAME_LENGTH = 255
 
 export interface User {
@@ -39,10 +41,72 @@ export interface ChangePasswordPayload {
   new_password: string
 }
 
-export interface AuthConfig {
+export interface AppConfig {
   allow_registration: boolean
   email_enabled: boolean
   require_email_verification: boolean
+  webpush_enabled: boolean
+  vapid_public_key: string | null
+  prerace_notification_minutes: number
+}
+
+export interface SubscribedRaceSummary {
+  uid: string
+  slug: string
+  name: string
+  status: RaceStatus
+  scheduled_start_at: string | null
+}
+
+export interface UserSubscription {
+  user_uid: string
+  username: string
+  display_name: string | null
+  created_at: string
+  live_race: SubscribedRaceSummary | null
+  next_scheduled_race: SubscribedRaceSummary | null
+}
+
+export interface PublicUserProfile {
+  uid: string
+  username: string
+  display_name: string | null
+  subscriber_count: number
+  is_subscribed: boolean
+  is_self: boolean
+  races: Race[]
+}
+
+export interface NotificationPreferences {
+  notify_email: boolean
+  notify_web_push: boolean
+  notify_race_starting_soon: boolean
+  notify_race_started: boolean
+  push_subscription_count: number
+}
+
+export interface NotificationPreferencesUpdate {
+  notify_email?: boolean
+  notify_web_push?: boolean
+  notify_race_starting_soon?: boolean
+  notify_race_started?: boolean
+}
+
+export interface PushSubscriptionRecord {
+  uid: string
+  endpoint: string
+  user_agent: string | null
+  created_at: string
+  last_used_at: string | null
+}
+
+export interface PushSubscriptionCreatePayload {
+  endpoint: string
+  keys: {
+    p256dh: string
+    auth: string
+  }
+  user_agent?: string | null
 }
 
 export interface MessageResponse {

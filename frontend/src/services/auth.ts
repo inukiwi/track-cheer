@@ -1,5 +1,4 @@
 import type {
-  AuthConfig,
   LoginPayload,
   MessageResponse,
   RegisterPayload,
@@ -13,11 +12,6 @@ import { handleResponse } from '@/services/api'
 const BASE_URL = '/api/auth'
 
 export const authService = {
-  async getConfig(): Promise<AuthConfig> {
-    const response = await fetch(`${BASE_URL}/config`)
-    return handleResponse<AuthConfig>(response)
-  },
-
   async register(payload: RegisterPayload): Promise<User> {
     const response = await fetch(`${BASE_URL}/register`, {
       method: 'POST',

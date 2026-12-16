@@ -60,7 +60,7 @@ class TelemetryIngestResult:
 
 
 def _race_summary_options():
-    return (joinedload(Race.user).load_only(User.uid, User.username),)
+    return (joinedload(Race.user).load_only(User.uid, User.username, User.display_name),)
 
 
 def _escape_like(value: str) -> str:
@@ -276,6 +276,32 @@ async def list_races(
     return result.scalars().all()
 
 
+async def list_public_races_for_user(
+    db: AsyncSession,
+    user_uid: uuid.UUID,
+    limit: int = 100,
+) -> Sequence[Race]:
+    """Retrieve public races for a user ordered live first, then upcoming, then finished."""
+    status_rank = case(
+        (Race.status == RaceStatus.ACTIVE.value, 0),
+        (Race.status == RaceStatus.INACTIVE.value, 1),
+        else_=2,
+    )
+    stmt = (
+        select(Race)
+        .options(*_race_summary_options())
+        .where(Race.user_uid == user_uid)
+        .order_by(
+            status_rank.asc(),
+            Race.scheduled_start_at.asc().nullslast(),
+            Race.last_telemetry_at.desc().nullslast(),
+        )
+        .limit(limit)
+    )
+    result = await db.execute(stmt)
+    return result.scalars().all()
+
+
 async def update_race(
     db: AsyncSession,
     race_uid: uuid.UUID,
@@ -292,6 +318,10 @@ async def update_race(
             values["last_telemetry_at"] = datetime.now(UTC)
     if "scheduled_start_at" in race_data.model_fields_set:
         values["scheduled_start_at"] = race_data.scheduled_start_at
+        values["starting_soon_notified_at"] = case(
+            (Race.scheduled_start_at.is_distinct_from(race_data.scheduled_start_at), None),
+            else_=Race.starting_soon_notified_at,
+        )
 
     if not values:
         return await get_race(db, race_uid)
@@ -353,6 +383,46 @@ async def deactivate_timed_out_races(db: AsyncSession, timeout_seconds: int) -> 
     if timed_out_uids:
         await db.commit()
     return timed_out_uids
+
+
+async def claim_race_started_notification(db: AsyncSession, race_uid: uuid.UUID) -> bool:
+    """Atomically claim the one-time 'started' notification marker for an active race."""
+    now = datetime.now(UTC)
+    stmt = (
+        update(Race)
+        .where(Race.uid == race_uid)
+        .where(Race.status == RaceStatus.ACTIVE.value)
+        .where(Race.started_notified_at.is_(None))
+        .values(started_notified_at=now)
+        .returning(Race.uid)
+    )
+    claimed = (await db.execute(stmt)).scalar_one_or_none() is not None
+    if claimed:
+        await db.commit()
+    return claimed
+
+
+async def claim_starting_soon_races(db: AsyncSession, lead_minutes: int) -> list[uuid.UUID]:
+    """
+    Atomically claim inactive races whose scheduled_start_at falls within the next
+    lead_minutes and have not yet sent a 'starting soon' notification.
+    """
+    now = datetime.now(UTC)
+    horizon = now + timedelta(minutes=lead_minutes)
+    stmt = (
+        update(Race)
+        .where(Race.status == RaceStatus.INACTIVE.value)
+        .where(Race.scheduled_start_at.is_not(None))
+        .where(Race.scheduled_start_at > now)
+        .where(Race.scheduled_start_at <= horizon)
+        .where(Race.starting_soon_notified_at.is_(None))
+        .values(starting_soon_notified_at=now)
+        .returning(Race.uid)
+    )
+    claimed_uids = list((await db.execute(stmt)).scalars().all())
+    if claimed_uids:
+        await db.commit()
+    return claimed_uids
 
 
 async def update_race_route(

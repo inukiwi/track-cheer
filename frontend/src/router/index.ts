@@ -26,6 +26,18 @@ const router = createRouter({
       meta: { layout: 'main', requiresAuth: true },
     },
     {
+      path: '/subscriptions',
+      name: 'subscriptions',
+      component: () => import('@/views/SubscriptionsView.vue'),
+      meta: { layout: 'main', requiresAuth: true },
+    },
+    {
+      path: '/user/:username',
+      name: 'user-profile',
+      component: () => import('@/views/UserProfileView.vue'),
+      meta: { layout: 'main', requiresAuth: false },
+    },
+    {
       path: '/user/:username/race/:slug',
       name: 'race',
       component: () => import('@/views/RaceView.vue'),

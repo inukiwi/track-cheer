@@ -1,9 +1,12 @@
+import base64
+import binascii
 import json
 import tomllib
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
 
+from py_vapid import Vapid
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy.engine import URL
@@ -69,6 +72,13 @@ class Settings(BaseSettings):
     email_verification_token_expire_hours: int = Field(default=24, ge=1)
     password_reset_token_expire_minutes: int = Field(default=60, ge=5)
 
+    webpush_enabled: bool = False
+    vapid_public_key: str = ""
+    vapid_private_key: str = ""
+    vapid_subject: str = ""
+    webpush_timeout_seconds: float = Field(default=10.0, gt=0)
+    prerace_notification_minutes: int = Field(default=15, ge=1, le=1440)
+
     telemetry_timeout_seconds: int = Field(default=15 * 60, ge=10)
     max_telemetry_batch_size: int = Field(default=5_000, ge=1)
 
@@ -92,6 +102,8 @@ class Settings(BaseSettings):
     rate_limit_cheer_window_seconds: int = Field(default=60, ge=1)
     rate_limit_ws_requests: int = Field(default=30, ge=1)
     rate_limit_ws_window_seconds: int = Field(default=60, ge=1)
+    rate_limit_subscription_requests: int = Field(default=30, ge=1)
+    rate_limit_subscription_window_seconds: int = Field(default=60, ge=1)
 
     upload_dir: str = "uploads"
 
@@ -167,6 +179,61 @@ class Settings(BaseSettings):
 
             if not self.smtp_host:
                 raise ValueError("SMTP_HOST must be set when EMAIL_ENABLED is true")
+
+        return self
+
+    @model_validator(mode="after")
+    def validate_webpush_settings(self) -> "Settings":
+        self.vapid_public_key = self.vapid_public_key.strip()
+        self.vapid_private_key = self.vapid_private_key.strip()
+        self.vapid_subject = self.vapid_subject.strip()
+
+        for field_name, value in (
+            ("VAPID_PUBLIC_KEY", self.vapid_public_key),
+            ("VAPID_PRIVATE_KEY", self.vapid_private_key),
+            ("VAPID_SUBJECT", self.vapid_subject),
+        ):
+            if "\r" in value or "\n" in value:
+                raise ValueError(f"{field_name} must not contain newline characters")
+
+        if self.webpush_enabled:
+            if not self.app_base_url:
+                raise ValueError("APP_BASE_URL must be set when WEBPUSH_ENABLED is true")
+            parsed_url = urlparse(self.app_base_url)
+            if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+                raise ValueError("APP_BASE_URL must be a valid http(s) URL with a hostname")
+
+            if not self.vapid_public_key:
+                raise ValueError("VAPID_PUBLIC_KEY must be set when WEBPUSH_ENABLED is true")
+            if not self.vapid_private_key:
+                raise ValueError("VAPID_PRIVATE_KEY must be set when WEBPUSH_ENABLED is true")
+            if not self.vapid_subject:
+                raise ValueError("VAPID_SUBJECT must be set when WEBPUSH_ENABLED is true")
+
+            if self.vapid_subject.startswith("mailto:"):
+                if not self.vapid_subject[len("mailto:") :].strip():
+                    raise ValueError("VAPID_SUBJECT mailto: address must not be empty")
+            elif self.vapid_subject.startswith("https://"):
+                parsed_subject = urlparse(self.vapid_subject)
+                if not parsed_subject.netloc:
+                    raise ValueError("VAPID_SUBJECT https:// URL must include a hostname")
+            else:
+                raise ValueError("VAPID_SUBJECT must start with 'mailto:' or 'https://'")
+
+            padded = self.vapid_public_key + "=" * (-len(self.vapid_public_key) % 4)
+            try:
+                raw_pub = base64.urlsafe_b64decode(padded.encode("ascii"))
+            except (ValueError, binascii.Error) as exc:
+                raise ValueError("VAPID_PUBLIC_KEY must be valid URL-safe base64") from exc
+            if len(raw_pub) != 65 or raw_pub[0] != 0x04:
+                raise ValueError(
+                    "VAPID_PUBLIC_KEY must be a 65-byte uncompressed P-256 public key"
+                )
+
+            try:
+                Vapid.from_string(self.vapid_private_key)
+            except Exception as exc:
+                raise ValueError("VAPID_PRIVATE_KEY must be a valid VAPID private key") from exc
 
         return self
 

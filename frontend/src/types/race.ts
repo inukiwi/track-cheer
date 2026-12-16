@@ -37,6 +37,7 @@ export interface Race {
   phone_battery_pct?: number | null
   user_uid?: string | null
   username?: string | null
+  user_display_name?: string | null
   route: RouteCoordinate[]
 }
 

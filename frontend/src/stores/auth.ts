@@ -13,41 +13,15 @@ import { clearTokens, getAccessToken, getRefreshToken, setTokens } from '@/servi
 import { authService } from '@/services/auth'
 import { userService } from '@/services/user'
 import { getUserDisplayName } from '@/utils/user'
+import { unsubscribeBrowserFromPush } from '@/utils/webPush'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null)
   const initialized = ref(false)
   const loading = ref(false)
-  const registrationEnabled = ref<boolean | null>(null)
-  const emailEnabled = ref<boolean | null>(null)
-  const requireEmailVerification = ref<boolean | null>(null)
-  let authConfigPromise: Promise<boolean | null> | null = null
 
   const isAuthenticated = computed(() => user.value !== null)
   const displayName = computed(() => getUserDisplayName(user.value))
-
-  async function loadAuthConfig(force = false): Promise<boolean | null> {
-    if (!force && registrationEnabled.value !== null && emailEnabled.value !== null) {
-      return registrationEnabled.value
-    }
-    if (authConfigPromise) {
-      return authConfigPromise
-    }
-
-    authConfigPromise = (async () => {
-      try {
-        const config = await authService.getConfig()
-        registrationEnabled.value = config.allow_registration
-        emailEnabled.value = config.email_enabled
-        requireEmailVerification.value = config.require_email_verification
-        return registrationEnabled.value
-      } finally {
-        authConfigPromise = null
-      }
-    })()
-
-    return authConfigPromise
-  }
 
   async function initialize(): Promise<void> {
     if (initialized.value) return
@@ -122,6 +96,15 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function logout(): Promise<void> {
+    try {
+      const endpoint = await unsubscribeBrowserFromPush()
+      if (endpoint && (getAccessToken() || getRefreshToken())) {
+        await userService.unregisterPushEndpoint(endpoint)
+      }
+    } catch {
+      // Ignore push cleanup errors during logout
+    }
+
     const refreshToken = getRefreshToken()
     clearSession()
 
@@ -174,13 +157,9 @@ export const useAuthStore = defineStore('auth', () => {
     user,
     initialized,
     loading,
-    registrationEnabled,
-    emailEnabled,
-    requireEmailVerification,
     isAuthenticated,
     displayName,
     initialize,
-    loadAuthConfig,
     login,
     register,
     clearSession,

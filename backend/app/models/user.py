@@ -11,6 +11,7 @@ from app.core.database import Base
 if TYPE_CHECKING:
     from app.models.race import Race
     from app.models.refresh_token import RefreshToken
+    from app.models.subscription import PushSubscription
     from app.models.user_action_token import UserActionToken
 
 
@@ -38,7 +39,32 @@ class User(Base):
         default=None,
     )
     pending_email: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
+    notify_email: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
+    )
+    notify_web_push: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    notify_race_starting_soon: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
+    )
+    notify_race_started: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
+    )
 
     races: Mapped[list["Race"]] = relationship(back_populates="user", passive_deletes=True)
     refresh_tokens: Mapped[list["RefreshToken"]] = relationship(passive_deletes=True)
     action_tokens: Mapped[list["UserActionToken"]] = relationship(passive_deletes=True)
+    push_subscriptions: Mapped[list["PushSubscription"]] = relationship(passive_deletes=True)

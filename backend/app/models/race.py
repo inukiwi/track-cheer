@@ -31,6 +31,14 @@ class Race(Base):
             "last_telemetry_at",
             postgresql_where=text("status = 'active'"),
         ),
+        Index(
+            "ix_races_starting_soon_pending",
+            "scheduled_start_at",
+            postgresql_where=text(
+                "status = 'inactive' AND scheduled_start_at IS NOT NULL "
+                "AND starting_soon_notified_at IS NULL"
+            ),
+        ),
     )
 
     uid: Mapped[uuid.UUID] = mapped_column(
@@ -60,6 +68,20 @@ class Race(Base):
         default=None,
     )
     """Optional scheduled start timestamp for the race session (UTC)."""
+
+    starting_soon_notified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        default=None,
+    )
+    """Timestamp when subscribers were notified that the race is about to start."""
+
+    started_notified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        default=None,
+    )
+    """Timestamp when subscribers were notified that the race has started."""
 
     last_telemetry_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
@@ -92,3 +114,10 @@ class Race(Base):
         if "user" in inspect(self).unloaded:
             return None
         return self.user.username if self.user is not None else None
+
+    @property
+    def user_display_name(self) -> str | None:
+        """Return the owning user's display name if the user relationship is loaded."""
+        if "user" in inspect(self).unloaded:
+            return None
+        return self.user.display_name if self.user is not None else None

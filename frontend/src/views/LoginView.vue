@@ -68,13 +68,13 @@
           {{ submitting ? 'Signing in…' : 'Sign in' }}
         </m3e-button>
 
-        <p v-if="authStore.emailEnabled === true" class="auth-footer">
+        <p v-if="configStore.emailEnabled === true" class="auth-footer">
           <router-link class="auth-link" :to="{ name: 'forgot-password' }">
             Forgot password?
           </router-link>
         </p>
 
-        <p v-if="authStore.registrationEnabled === true" class="auth-footer">
+        <p v-if="configStore.registrationEnabled === true" class="auth-footer">
           Don't have an account?
           <router-link class="auth-link" :to="registerLink">Create one</router-link>
         </p>
@@ -90,8 +90,10 @@ import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@/services/api'
 import { authService } from '@/services/auth'
 import { useAuthStore } from '@/stores/auth'
+import { useConfigStore } from '@/stores/config'
 
 const authStore = useAuthStore()
+const configStore = useConfigStore()
 const router = useRouter()
 const route = useRoute()
 
@@ -111,7 +113,7 @@ const registerLink = computed<RouteLocationRaw>(() => ({
 }))
 
 onMounted(() => {
-  void authStore.loadAuthConfig().catch(() => {})
+  void configStore.loadConfig().catch(() => {})
 })
 
 function getSafeRedirectTarget(): string {

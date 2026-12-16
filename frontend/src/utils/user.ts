@@ -51,3 +51,31 @@ export function getUserDisplayName(
   const displayName = user.display_name?.trim()
   return displayName || user.username
 }
+
+/**
+ * Returns up to two uppercase initials from the user's display name or username.
+ */
+export function getUserInitials(
+  user: Pick<User, 'username' | 'display_name'> | null | undefined,
+): string {
+  const label = getUserDisplayName(user).trim()
+  if (!label) return '?'
+  const words = label.split(/\s+/).filter(Boolean)
+  if (words.length >= 2) {
+    return `${words[0]![0] ?? ''}${words[1]![0] ?? ''}`.toUpperCase()
+  }
+  return label.slice(0, 2).toUpperCase()
+}
+
+/**
+ * Builds the canonical lowercase /user/:username route location.
+ */
+export function getUserProfileRoute(username: string): {
+  name: 'user-profile'
+  params: { username: string }
+} {
+  return {
+    name: 'user-profile',
+    params: { username: formatUsernameForUrl(username) },
+  }
+}

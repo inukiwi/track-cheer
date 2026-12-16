@@ -29,7 +29,7 @@
         </p>
       </div>
 
-      <div v-else-if="authStore.registrationEnabled === false" slot="content" class="register-form">
+      <div v-else-if="configStore.registrationEnabled === false" slot="content" class="register-form">
         <m3e-callout variant="secondary">
           <m3e-icon slot="icon" name="info" />
           <span slot="label">Registration is disabled</span>
@@ -232,6 +232,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { authService } from '@/services/auth'
 import { useAuthStore } from '@/stores/auth'
+import { useConfigStore } from '@/stores/config'
 import { MAX_DISPLAY_NAME_LENGTH } from '@/types/auth'
 import {
   MAX_USERNAME_LENGTH,
@@ -241,6 +242,7 @@ import {
 } from '@/utils/user'
 
 const authStore = useAuthStore()
+const configStore = useConfigStore()
 const router = useRouter()
 const route = useRoute()
 
@@ -257,7 +259,7 @@ const showConfirmPassword = ref(false)
 const confirmPasswordError = ref('')
 const submitting = ref(false)
 const errorMessage = ref('')
-const checkingConfig = ref(authStore.registrationEnabled === null)
+const checkingConfig = ref(configStore.registrationEnabled === null)
 const configError = ref('')
 const verificationEmail = ref('')
 const resending = ref(false)
@@ -269,7 +271,7 @@ const loginLink = computed<RouteLocationRaw>(() => ({
 }))
 
 onMounted(() => {
-  if (authStore.registrationEnabled === null) {
+  if (configStore.registrationEnabled === null) {
     void checkRegistrationStatus()
   }
 })
@@ -278,7 +280,7 @@ async function checkRegistrationStatus(force = false): Promise<void> {
   checkingConfig.value = true
   configError.value = ''
   try {
-    await authStore.loadAuthConfig(force)
+    await configStore.loadConfig(force)
   } catch (err) {
     configError.value = err instanceof Error ? err.message : 'Unable to check registration status'
   } finally {

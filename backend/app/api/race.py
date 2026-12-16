@@ -14,8 +14,10 @@ from app.crud.race import TelemetrySequenceConflictError
 from app.lib.audio import delete_cheer_audio_files
 from app.lib.files import read_upload_within_limit
 from app.lib.gpx import extract_route_from_gpx, is_gpx_filename
+from app.lib.notifications import notifications_enabled, schedule_race_notification
 from app.lib.telemetry import build_status_event, build_telemetry_events, normalize_telemetry_batch
 from app.lib.viewer_hub import viewer_hub
+from app.models.race import RaceStatus
 from app.schemas.cheer import CheerResponse
 from app.schemas.race import (
     RaceCreate,
@@ -31,6 +33,21 @@ from app.schemas.race import (
 logger = logging.getLogger("track_cheer.race")
 
 router = APIRouter(prefix="/race", tags=["Race"])
+
+
+async def _maybe_notify_race_started(
+    db: AsyncSessionDependency,
+    race_uid: uuid.UUID,
+    previous_status: str,
+    new_status: str,
+) -> None:
+    if (
+        previous_status == RaceStatus.INACTIVE.value
+        and new_status == RaceStatus.ACTIVE.value
+        and notifications_enabled()
+    ):
+        if await crud_race.claim_race_started_notification(db, race_uid):
+            schedule_race_notification(race_uid, "started")
 
 
 @router.get("/", response_model=list[RaceResponse])
@@ -210,6 +227,12 @@ async def submit_race_telemetry(
             phone_battery_pct=telemetry.phone_battery_pct,
         )
         await viewer_hub.broadcast_batch(str(race_uid), events)
+        await _maybe_notify_race_started(
+            db,
+            race_uid,
+            previous_status,
+            ingest_result.status,
+        )
 
     pending_message_responses = [
         CheerResponse.model_validate(message) for message in ingest_result.pending_cheers
@@ -286,6 +309,12 @@ async def update_race_status(
 
     if previous_status != updated_race.status:
         await viewer_hub.broadcast(str(race_uid), build_status_event(updated_race.status))
+        await _maybe_notify_race_started(
+            db,
+            race_uid,
+            previous_status,
+            updated_race.status,
+        )
 
     return updated_race
 
@@ -310,6 +339,12 @@ async def update_race(
 
     if previous_status != updated_race.status:
         await viewer_hub.broadcast(str(race_uid), build_status_event(updated_race.status))
+        await _maybe_notify_race_started(
+            db,
+            race_uid,
+            previous_status,
+            updated_race.status,
+        )
 
     return updated_race
 

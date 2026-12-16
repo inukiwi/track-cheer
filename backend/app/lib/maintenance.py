@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.database import AsyncSessionLocal
 from app.crud import race as crud_race
 from app.lib.auth import delete_expired_action_tokens, delete_expired_refresh_tokens
+from app.lib.notifications import notifications_enabled, schedule_race_notification
 from app.lib.telemetry import build_status_event
 from app.lib.viewer_hub import viewer_hub
 
@@ -29,6 +30,20 @@ async def deactivate_stale_races(db: AsyncSession) -> list[uuid.UUID]:
     return timed_out_uids
 
 
+async def notify_starting_soon_races(db: AsyncSession) -> list[uuid.UUID]:
+    """Claim races approaching scheduled_start_at and schedule 'starting_soon' notifications."""
+    if not notifications_enabled():
+        return []
+    claimed_uids = await crud_race.claim_starting_soon_races(
+        db=db,
+        lead_minutes=settings.prerace_notification_minutes,
+    )
+    for race_uid in claimed_uids:
+        logger.info("Race %s is starting soon. Scheduling subscriber notifications.", race_uid)
+        schedule_race_notification(race_uid, "starting_soon")
+    return claimed_uids
+
+
 async def run_maintenance_loop() -> None:
     """
     Periodically deactivate timed-out races and prune expired refresh tokens once per hour.
@@ -40,6 +55,7 @@ async def run_maintenance_loop() -> None:
             await asyncio.sleep(check_interval)
             async with AsyncSessionLocal() as db:
                 await deactivate_stale_races(db)
+                await notify_starting_soon_races(db)
 
                 now_mono = time.monotonic()
                 if (now_mono - last_token_prune) >= _TOKEN_PRUNE_INTERVAL_SECONDS:

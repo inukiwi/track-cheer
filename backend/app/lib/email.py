@@ -228,3 +228,78 @@ async def send_password_reset_email(to_email: str, recipient_name: str, token: s
         footer=footer,
     )
     await send_email(to_email=to_email, subject=subject, text_body=text_body, html_body=html_body)
+
+
+async def send_race_starting_soon_email(
+    *,
+    to_email: str,
+    recipient_name: str,
+    owner_name: str,
+    race_name: str,
+    race_url: str,
+    minutes_until_start: int,
+) -> None:
+    """Send an email notification when a subscribed user's race is about to start."""
+    if minutes_until_start <= 1:
+        timing_phrase = "in about a minute"
+    else:
+        timing_phrase = f"in about {minutes_until_start} minutes"
+
+    subject = f"{owner_name}'s race \"{race_name}\" is starting soon"
+    intro = (
+        f'{owner_name}\'s race "{race_name}" is scheduled to start {timing_phrase}. '
+        "Get ready to follow along live and send a cheer!"
+    )
+    subscriptions_url = f"{settings.app_base_url}/subscriptions"
+    footer = (
+        f"You received this because you are subscribed to {owner_name} on Track & Cheer. "
+        f"Manage your subscriptions and notification preferences at {subscriptions_url}"
+    )
+    text_body = (
+        f"Hi {recipient_name},\n\n"
+        f"{intro}\n\n"
+        f"Watch race:\n{race_url}\n\n"
+        f"{footer}\n"
+    )
+    html_body = _render_html_email(
+        heading=f"{race_name} is starting soon",
+        greeting_name=recipient_name,
+        intro=intro,
+        button_label="Watch race",
+        action_url=race_url,
+        footer=footer,
+    )
+    await send_email(to_email=to_email, subject=subject, text_body=text_body, html_body=html_body)
+
+
+async def send_race_started_email(
+    *,
+    to_email: str,
+    recipient_name: str,
+    owner_name: str,
+    race_name: str,
+    race_url: str,
+) -> None:
+    """Send an email notification when a subscribed user's race has started."""
+    subject = f'{owner_name} started "{race_name}"'
+    intro = f'{owner_name} just started "{race_name}". Follow along live and send a cheer!'
+    subscriptions_url = f"{settings.app_base_url}/subscriptions"
+    footer = (
+        f"You received this because you are subscribed to {owner_name} on Track & Cheer. "
+        f"Manage your subscriptions and notification preferences at {subscriptions_url}"
+    )
+    text_body = (
+        f"Hi {recipient_name},\n\n"
+        f"{intro}\n\n"
+        f"Watch live:\n{race_url}\n\n"
+        f"{footer}\n"
+    )
+    html_body = _render_html_email(
+        heading=f"{owner_name} is live!",
+        greeting_name=recipient_name,
+        intro=intro,
+        button_label="Watch live",
+        action_url=race_url,
+        footer=footer,
+    )
+    await send_email(to_email=to_email, subject=subject, text_body=text_body, html_body=html_body)

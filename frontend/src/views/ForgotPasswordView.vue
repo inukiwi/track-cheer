@@ -29,7 +29,7 @@
         </p>
       </div>
 
-      <div v-else-if="authStore.emailEnabled === false" slot="content" class="auth-form">
+      <div v-else-if="configStore.emailEnabled === false" slot="content" class="auth-form">
         <m3e-callout variant="secondary">
           <m3e-icon slot="icon" name="info" />
           <span slot="label">Email is not configured</span>
@@ -107,9 +107,9 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { authService } from '@/services/auth'
-import { useAuthStore } from '@/stores/auth'
+import { useConfigStore } from '@/stores/config'
 
-const authStore = useAuthStore()
+const configStore = useConfigStore()
 const router = useRouter()
 
 const formRef = ref<HTMLFormElement | null>(null)
@@ -117,11 +117,11 @@ const email = ref('')
 const submitting = ref(false)
 const errorMessage = ref('')
 const submittedMessage = ref('')
-const checkingConfig = ref(authStore.emailEnabled === null)
+const checkingConfig = ref(configStore.emailEnabled === null)
 const configError = ref('')
 
 onMounted(() => {
-  if (authStore.emailEnabled === null) {
+  if (configStore.emailEnabled === null) {
     void loadConfig()
   }
 })
@@ -130,7 +130,7 @@ async function loadConfig(force = false): Promise<void> {
   checkingConfig.value = true
   configError.value = ''
   try {
-    await authStore.loadAuthConfig(force)
+    await configStore.loadConfig(force)
   } catch (err) {
     configError.value = err instanceof Error ? err.message : 'Unable to load server configuration'
   } finally {

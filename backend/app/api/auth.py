@@ -11,7 +11,6 @@ from app.lib import auth as auth_lib
 from app.lib import email as email_lib
 from app.models.user_action_token import UserActionTokenPurpose
 from app.schemas.auth import (
-    AuthConfigResponse,
     ForgotPasswordRequest,
     MessageResponse,
     RefreshTokenRequest,
@@ -257,13 +256,3 @@ async def reset_password(body: ResetPasswordRequest, db: AsyncSessionDependency)
         ) from exc
 
     return MessageResponse(detail="Your password has been reset. You can now sign in.")
-
-
-@router.get("/config", response_model=AuthConfigResponse)
-async def get_auth_config():
-    """Endpoint returning public authentication configuration."""
-    return AuthConfigResponse(
-        allow_registration=settings.allow_registration,
-        email_enabled=settings.email_enabled,
-        require_email_verification=settings.email_enabled,
-    )

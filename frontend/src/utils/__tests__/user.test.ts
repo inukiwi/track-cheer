@@ -3,6 +3,8 @@ import { describe, it } from 'node:test'
 import {
   formatUsernameForUrl,
   getUserDisplayName,
+  getUserInitials,
+  getUserProfileRoute,
   MAX_USERNAME_LENGTH,
   normalizeUsername,
   validateUsername,
@@ -49,5 +51,31 @@ describe('getUserDisplayName', () => {
   it('returns an empty string when user is null or undefined', () => {
     assert.equal(getUserDisplayName(null), '')
     assert.equal(getUserDisplayName(undefined), '')
+  })
+})
+
+describe('getUserInitials', () => {
+  it('derives two initials from multi-word display names', () => {
+    assert.equal(getUserInitials({ username: 'runner1', display_name: 'Jane Doe' }), 'JD')
+    assert.equal(getUserInitials({ username: 'runner1', display_name: '  alice smith-jones ' }), 'AS')
+  })
+
+  it('uses first two characters for single-word names or usernames', () => {
+    assert.equal(getUserInitials({ username: 'runner1', display_name: 'Alex' }), 'AL')
+    assert.equal(getUserInitials({ username: 'runner1', display_name: null }), 'RU')
+  })
+
+  it('falls back to ? when user is missing', () => {
+    assert.equal(getUserInitials(null), '?')
+    assert.equal(getUserInitials(undefined), '?')
+  })
+})
+
+describe('getUserProfileRoute', () => {
+  it('returns canonical lowercase user-profile route', () => {
+    assert.deepEqual(getUserProfileRoute('  Trail_Runner-1  '), {
+      name: 'user-profile',
+      params: { username: 'trail_runner-1' },
+    })
   })
 })

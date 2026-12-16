@@ -30,6 +30,13 @@
           <m3e-icon name="arrow_back" />
         </m3e-icon-button>
         <m3e-heading level="1" size="small" variant="headline">{{ race.name }}</m3e-heading>
+        <m3e-assist-chip
+          v-if="race.username"
+          @click="openOwnerProfile"
+        >
+          <m3e-icon slot="icon" name="person" />
+          {{ raceOwnerLabel }}
+        </m3e-assist-chip>
         <m3e-chip variant="outlined">
           <m3e-icon slot="icon" :name="statusIcon(race.status, metrics.hasStarted)" />
           {{ formatStatus(race.status, metrics.hasStarted) }}
@@ -177,6 +184,7 @@ import RaceMap from '@/components/RaceMap.vue'
 import { raceService } from '@/services/race'
 import { useAuthStore } from '@/stores/auth'
 import { formatScheduledStart } from '@/utils/race'
+import { getUserDisplayName, getUserProfileRoute } from '@/utils/user'
 import {
   computeRaceMetrics,
   computeRaceMilestones,
@@ -200,6 +208,18 @@ const authStore = useAuthStore()
 const cheerDialogRef = ref<InstanceType<typeof CheerDialog> | null>(null)
 const isRaceFinished = computed(() => race.value?.status === 'finished')
 const scheduledStartLabel = computed(() => formatScheduledStart(race.value?.scheduled_start_at))
+const raceOwnerLabel = computed(() => {
+  if (!race.value?.username) return ''
+  return getUserDisplayName({
+    username: race.value.username,
+    display_name: race.value.user_display_name ?? null,
+  })
+})
+
+function openOwnerProfile(): void {
+  if (!race.value?.username) return
+  void router.push(getUserProfileRoute(race.value.username))
+}
 
 function openCheerDialog(): void {
   if (!race.value || isRaceFinished.value) return

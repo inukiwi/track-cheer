@@ -1,11 +1,17 @@
 import type {
   ChangePasswordPayload,
   MessageResponse,
+  NotificationPreferences,
+  NotificationPreferencesUpdate,
+  PublicUserProfile,
+  PushSubscriptionCreatePayload,
+  PushSubscriptionRecord,
   TokenPair,
   UpdateProfilePayload,
   User,
+  UserSubscription,
 } from '@/types/auth'
-import { authFetch } from '@/services/api'
+import { authFetch, handleResponse } from '@/services/api'
 
 const BASE_URL = '/api/user'
 
@@ -52,6 +58,77 @@ export const userService = {
 
   async cancelPendingEmail(): Promise<User> {
     return authFetch<User>(`${BASE_URL}/me/pending-email`, {
+      method: 'DELETE',
+    })
+  },
+
+  async getPublicProfile(username: string, authenticated: boolean): Promise<PublicUserProfile> {
+    const encoded = encodeURIComponent(username.trim())
+    const url = `${BASE_URL}/${encoded}`
+    if (authenticated) {
+      return authFetch<PublicUserProfile>(url)
+    }
+    const response = await fetch(url)
+    return handleResponse<PublicUserProfile>(response)
+  },
+
+  async listSubscriptions(): Promise<UserSubscription[]> {
+    return authFetch<UserSubscription[]>(`${BASE_URL}/me/subscriptions`)
+  },
+
+  async subscribeToUser(username: string): Promise<UserSubscription> {
+    const encoded = encodeURIComponent(username.trim())
+    return authFetch<UserSubscription>(`${BASE_URL}/me/subscriptions/${encoded}`, {
+      method: 'POST',
+    })
+  },
+
+  async unsubscribeFromUser(username: string): Promise<void> {
+    const encoded = encodeURIComponent(username.trim())
+    return authFetch<void>(`${BASE_URL}/me/subscriptions/${encoded}`, {
+      method: 'DELETE',
+    })
+  },
+
+  async getNotificationPreferences(): Promise<NotificationPreferences> {
+    return authFetch<NotificationPreferences>(`${BASE_URL}/me/notifications`)
+  },
+
+  async updateNotificationPreferences(
+    payload: NotificationPreferencesUpdate,
+  ): Promise<NotificationPreferences> {
+    return authFetch<NotificationPreferences>(`${BASE_URL}/me/notifications`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async listPushSubscriptions(): Promise<PushSubscriptionRecord[]> {
+    return authFetch<PushSubscriptionRecord[]>(`${BASE_URL}/me/push-subscriptions`)
+  },
+
+  async registerPushSubscription(
+    payload: PushSubscriptionCreatePayload,
+  ): Promise<PushSubscriptionRecord> {
+    return authFetch<PushSubscriptionRecord>(`${BASE_URL}/me/push-subscriptions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async unregisterPushEndpoint(endpoint: string): Promise<void> {
+    return authFetch<void>(`${BASE_URL}/me/push-subscriptions/unsubscribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint }),
+    })
+  },
+
+  async deletePushSubscription(subscriptionUid: string): Promise<void> {
+    const encoded = encodeURIComponent(subscriptionUid)
+    return authFetch<void>(`${BASE_URL}/me/push-subscriptions/${encoded}`, {
       method: 'DELETE',
     })
   },

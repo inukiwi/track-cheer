@@ -17,6 +17,7 @@ from app.models.race import Race
 from app.models.user import User
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
+oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
 
 AsyncSessionDependency = Annotated[AsyncSession, Depends(get_db_session)]
 
@@ -26,12 +27,16 @@ auth_rate_limit = Depends(
 email_rate_limit = Depends(
     require_rate_limit("email", "rate_limit_email_requests", "rate_limit_email_window_seconds")
 )
+subscription_rate_limit = Depends(
+    require_rate_limit(
+        "subscription",
+        "rate_limit_subscription_requests",
+        "rate_limit_subscription_window_seconds",
+    )
+)
 
 
-async def get_current_user(
-    db: AsyncSessionDependency,
-    token: Annotated[str, Depends(oauth2_scheme)],
-) -> User:
+async def _resolve_user_from_token(db: AsyncSession, token: str) -> User:
     credentials_exception = AppError(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
@@ -58,7 +63,24 @@ async def get_current_user(
     return user
 
 
+async def get_current_user(
+    db: AsyncSessionDependency,
+    token: Annotated[str, Depends(oauth2_scheme)],
+) -> User:
+    return await _resolve_user_from_token(db, token)
+
+
+async def get_optional_current_user(
+    db: AsyncSessionDependency,
+    token: Annotated[str | None, Depends(oauth2_scheme_optional)],
+) -> User | None:
+    if token is None:
+        return None
+    return await _resolve_user_from_token(db, token)
+
+
 CurrentUserDependency = Annotated[User, Depends(get_current_user)]
+OptionalCurrentUserDependency = Annotated[User | None, Depends(get_optional_current_user)]
 
 
 async def require_owned_race(

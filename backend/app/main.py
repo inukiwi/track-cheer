@@ -26,7 +26,9 @@ from app.core.middleware import (
 )
 from app.lib.audio import ensure_cheer_audio_dir, get_cheer_audio_dir
 from app.lib.maintenance import run_maintenance_loop
+from app.lib.notifications import shutdown_notifications
 from app.lib.viewer_hub import viewer_hub
+from app.schemas.config import AppConfigResponse
 from app.schemas.health import HealthResponse, ReadinessResponse
 
 logger = logging.getLogger("track_cheer")
@@ -49,6 +51,7 @@ async def lifespan(_app: FastAPI):
         except asyncio.CancelledError:
             pass
         await viewer_hub.close_all()
+        await shutdown_notifications()
         await dispose_engine()
 
 
@@ -84,6 +87,19 @@ async def health_check():
         status="healthy",
         version=settings.app_version,
         message=f"{settings.app_name} is online",
+    )
+
+
+@app.get("/api/config", response_model=AppConfigResponse, tags=["API"])
+async def get_app_config():
+    """Public endpoint returning application feature configuration and capabilities."""
+    return AppConfigResponse(
+        allow_registration=settings.allow_registration,
+        email_enabled=settings.email_enabled,
+        require_email_verification=settings.email_enabled,
+        webpush_enabled=settings.webpush_enabled,
+        vapid_public_key=settings.vapid_public_key if settings.webpush_enabled else None,
+        prerace_notification_minutes=settings.prerace_notification_minutes,
     )
 
 
@@ -142,6 +158,8 @@ async def serve_spa(full_path: str):
 
     candidate = (_STATIC_ROOT / full_path).resolve()
     if candidate.is_relative_to(_STATIC_ROOT) and candidate.is_file():
+        if full_path == "sw.js":
+            return FileResponse(candidate, headers={"Cache-Control": "no-cache"})
         return FileResponse(candidate)
 
     index_file = _STATIC_ROOT / "index.html"

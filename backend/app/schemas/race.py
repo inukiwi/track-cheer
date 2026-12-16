@@ -59,6 +59,7 @@ class RaceResponse(BaseModel):
     phone_battery_pct: int | None = Field(default=None, ge=0, le=100)
     user_uid: uuid.UUID | None = None
     username: str | None = None
+    user_display_name: str | None = None
     route: list[RouteCoordinate] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)

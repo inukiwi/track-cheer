@@ -1,12 +1,55 @@
 import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Literal
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password_async
+from app.models.race import Race, RaceStatus
+from app.models.subscription import PushSubscription, UserSubscription
 from app.models.user import User
-from app.schemas.user import UserCreate, UserUpdate
+from app.schemas.user import (
+    NotificationPreferencesUpdate,
+    UserCreate,
+    UserUpdate,
+)
+
+
+@dataclass(slots=True)
+class UserSubscriptionInfo:
+    user_uid: uuid.UUID
+    username: str
+    display_name: str | None
+    created_at: datetime
+    live_race: Race | None
+    next_scheduled_race: Race | None
+
+
+@dataclass(slots=True)
+class EmailNotificationTarget:
+    user_uid: uuid.UUID
+    email: str
+    recipient_name: str
+
+
+@dataclass(slots=True)
+class PushNotificationTarget:
+    subscription_uid: uuid.UUID
+    user_uid: uuid.UUID
+    endpoint: str
+    p256dh: str
+    auth: str
+
+
+@dataclass(slots=True)
+class UserNotificationTargets:
+    email_targets: list[EmailNotificationTarget]
+    push_targets: list[PushNotificationTarget]
 
 
 class DuplicateEmailError(Exception):
@@ -112,3 +155,375 @@ async def get_user_by_id(db: AsyncSession, user_id: uuid.UUID) -> User | None:
     """Retrieve a user from the database by their ID."""
     result = await db.execute(select(User).where(User.uid == user_id))
     return result.scalars().first()
+
+
+async def _load_race_highlights_by_user(
+    db: AsyncSession,
+    user_uids: Sequence[uuid.UUID],
+) -> tuple[dict[uuid.UUID, Race], dict[uuid.UUID, Race]]:
+    """Load the live race and earliest upcoming scheduled race for each target user."""
+    if not user_uids:
+        return {}, {}
+
+    now = datetime.now(UTC)
+    stmt = (
+        select(Race)
+        .where(Race.user_uid.in_(list(user_uids)))
+        .where(
+            (Race.status == RaceStatus.ACTIVE.value)
+            | (
+                (Race.status == RaceStatus.INACTIVE.value)
+                & Race.scheduled_start_at.is_not(None)
+                & (Race.scheduled_start_at > now)
+            )
+        )
+        .order_by(Race.scheduled_start_at.asc().nullslast())
+    )
+    races = list((await db.execute(stmt)).scalars().all())
+
+    live_by_user: dict[uuid.UUID, Race] = {}
+    next_by_user: dict[uuid.UUID, Race] = {}
+    for race in races:
+        if race.user_uid is None:
+            continue
+        if race.status == RaceStatus.ACTIVE.value:
+            live_by_user.setdefault(race.user_uid, race)
+        elif race.status == RaceStatus.INACTIVE.value and race.scheduled_start_at is not None:
+            next_by_user.setdefault(race.user_uid, race)
+
+    return live_by_user, next_by_user
+
+
+async def subscribe_to_user(
+    db: AsyncSession,
+    subscriber_uid: uuid.UUID,
+    subscribed_user: User,
+) -> UserSubscriptionInfo:
+    """Create a subscription to another user (idempotent) and return summary metadata."""
+    insert_stmt = (
+        pg_insert(UserSubscription)
+        .values(
+            subscriber_uid=subscriber_uid,
+            subscribed_user_uid=subscribed_user.uid,
+        )
+        .on_conflict_do_nothing(index_elements=["subscriber_uid", "subscribed_user_uid"])
+    )
+    await db.execute(insert_stmt)
+    await db.commit()
+
+    sub_row = (
+        await db.execute(
+            select(UserSubscription)
+            .where(UserSubscription.subscriber_uid == subscriber_uid)
+            .where(UserSubscription.subscribed_user_uid == subscribed_user.uid)
+        )
+    ).scalar_one()
+
+    live_by_user, next_by_user = await _load_race_highlights_by_user(db, [subscribed_user.uid])
+    return UserSubscriptionInfo(
+        user_uid=subscribed_user.uid,
+        username=subscribed_user.username,
+        display_name=subscribed_user.display_name,
+        created_at=sub_row.created_at,
+        live_race=live_by_user.get(subscribed_user.uid),
+        next_scheduled_race=next_by_user.get(subscribed_user.uid),
+    )
+
+
+async def unsubscribe_from_user(
+    db: AsyncSession,
+    subscriber_uid: uuid.UUID,
+    subscribed_user_uid: uuid.UUID,
+) -> bool:
+    """Remove a user subscription if present."""
+    stmt = (
+        delete(UserSubscription)
+        .where(UserSubscription.subscriber_uid == subscriber_uid)
+        .where(UserSubscription.subscribed_user_uid == subscribed_user_uid)
+        .returning(UserSubscription.uid)
+    )
+    result = await db.execute(stmt)
+    deleted = result.scalar_one_or_none() is not None
+    if deleted:
+        await db.commit()
+    return deleted
+
+
+async def is_subscribed_to_user(
+    db: AsyncSession,
+    subscriber_uid: uuid.UUID,
+    subscribed_user_uid: uuid.UUID,
+) -> bool:
+    """Return True if subscriber_uid is currently subscribed to subscribed_user_uid."""
+    stmt = (
+        select(1)
+        .select_from(UserSubscription)
+        .where(UserSubscription.subscriber_uid == subscriber_uid)
+        .where(UserSubscription.subscribed_user_uid == subscribed_user_uid)
+    )
+    return (await db.execute(stmt)).scalar_one_or_none() is not None
+
+
+async def count_user_subscribers(db: AsyncSession, user_uid: uuid.UUID) -> int:
+    """Return the total number of active subscribers following user_uid."""
+    stmt = (
+        select(func.count())
+        .select_from(UserSubscription)
+        .join(User, User.uid == UserSubscription.subscriber_uid)
+        .where(UserSubscription.subscribed_user_uid == user_uid)
+        .where(User.is_active.is_(True))
+    )
+    return int((await db.execute(stmt)).scalar_one())
+
+
+async def list_user_subscriptions(
+    db: AsyncSession,
+    subscriber_uid: uuid.UUID,
+) -> list[UserSubscriptionInfo]:
+    """List all active users followed by subscriber_uid with live/upcoming race highlights."""
+    stmt = (
+        select(UserSubscription, User)
+        .join(User, User.uid == UserSubscription.subscribed_user_uid)
+        .where(UserSubscription.subscriber_uid == subscriber_uid)
+        .where(User.is_active.is_(True))
+        .order_by(UserSubscription.created_at.desc())
+    )
+    rows = (await db.execute(stmt)).all()
+    if not rows:
+        return []
+
+    target_uids = [target_user.uid for _, target_user in rows]
+    live_by_user, next_by_user = await _load_race_highlights_by_user(db, target_uids)
+
+    return [
+        UserSubscriptionInfo(
+            user_uid=target_user.uid,
+            username=target_user.username,
+            display_name=target_user.display_name,
+            created_at=sub.created_at,
+            live_race=live_by_user.get(target_user.uid),
+            next_scheduled_race=next_by_user.get(target_user.uid),
+        )
+        for sub, target_user in rows
+    ]
+
+
+async def count_push_subscriptions(db: AsyncSession, user_uid: uuid.UUID) -> int:
+    """Return how many Web Push browser devices a user currently has registered."""
+    stmt = (
+        select(func.count())
+        .select_from(PushSubscription)
+        .where(PushSubscription.user_uid == user_uid)
+    )
+    return int((await db.execute(stmt)).scalar_one())
+
+
+async def update_notification_preferences(
+    db: AsyncSession,
+    user: User,
+    updates: NotificationPreferencesUpdate,
+) -> User:
+    """Update a user's global notification preferences."""
+    changed = False
+    for field_name in (
+        "notify_email",
+        "notify_web_push",
+        "notify_race_starting_soon",
+        "notify_race_started",
+    ):
+        if field_name in updates.model_fields_set:
+            value = getattr(updates, field_name)
+            if value is not None and getattr(user, field_name) != value:
+                setattr(user, field_name, value)
+                changed = True
+
+    if changed:
+        await db.commit()
+        await db.refresh(user)
+    return user
+
+
+async def upsert_push_subscription(
+    db: AsyncSession,
+    *,
+    user_uid: uuid.UUID,
+    endpoint: str,
+    p256dh: str,
+    auth: str,
+    user_agent: str | None,
+) -> PushSubscription:
+    """Register or update a browser Web Push subscription endpoint for a user."""
+    stmt = (
+        pg_insert(PushSubscription)
+        .values(
+            user_uid=user_uid,
+            endpoint=endpoint,
+            p256dh=p256dh,
+            auth=auth,
+            user_agent=user_agent,
+        )
+        .on_conflict_do_update(
+            index_elements=["endpoint"],
+            set_={
+                "user_uid": user_uid,
+                "p256dh": p256dh,
+                "auth": auth,
+                "user_agent": user_agent,
+            },
+        )
+        .returning(PushSubscription.uid)
+    )
+    sub_uid = (await db.execute(stmt)).scalar_one()
+    await db.commit()
+    result = await db.execute(select(PushSubscription).where(PushSubscription.uid == sub_uid))
+    return result.scalar_one()
+
+
+async def list_push_subscriptions(db: AsyncSession, user_uid: uuid.UUID) -> list[PushSubscription]:
+    """List registered Web Push subscriptions for a user, newest first."""
+    stmt = (
+        select(PushSubscription)
+        .where(PushSubscription.user_uid == user_uid)
+        .order_by(PushSubscription.created_at.desc())
+    )
+    return list((await db.execute(stmt)).scalars().all())
+
+
+async def delete_push_subscription_by_uid(
+    db: AsyncSession,
+    user_uid: uuid.UUID,
+    subscription_uid: uuid.UUID,
+) -> bool:
+    """Delete a specific Web Push subscription owned by user_uid."""
+    stmt = (
+        delete(PushSubscription)
+        .where(PushSubscription.uid == subscription_uid)
+        .where(PushSubscription.user_uid == user_uid)
+        .returning(PushSubscription.uid)
+    )
+    deleted = (await db.execute(stmt)).scalar_one_or_none() is not None
+    if deleted:
+        await db.commit()
+    return deleted
+
+
+async def delete_push_subscription_by_endpoint(
+    db: AsyncSession,
+    user_uid: uuid.UUID,
+    endpoint: str,
+) -> bool:
+    """Delete a user's Web Push subscription matching the given endpoint URL."""
+    stmt = (
+        delete(PushSubscription)
+        .where(PushSubscription.user_uid == user_uid)
+        .where(PushSubscription.endpoint == endpoint)
+        .returning(PushSubscription.uid)
+    )
+    deleted = (await db.execute(stmt)).scalar_one_or_none() is not None
+    if deleted:
+        await db.commit()
+    return deleted
+
+
+async def delete_push_subscriptions_by_uids(
+    db: AsyncSession,
+    subscription_uids: Sequence[uuid.UUID],
+) -> int:
+    """Bulk delete expired Web Push subscriptions by UID."""
+    unique_uids = list(dict.fromkeys(subscription_uids))
+    if not unique_uids:
+        return 0
+    stmt = (
+        delete(PushSubscription)
+        .where(PushSubscription.uid.in_(unique_uids))
+        .returning(PushSubscription.uid)
+    )
+    deleted_count = len((await db.execute(stmt)).scalars().all())
+    if deleted_count > 0:
+        await db.commit()
+    return deleted_count
+
+
+async def touch_push_subscriptions(
+    db: AsyncSession,
+    subscription_uids: Sequence[uuid.UUID],
+    used_at: datetime,
+) -> None:
+    """Update last_used_at for successfully delivered Web Push subscriptions."""
+    unique_uids = list(dict.fromkeys(subscription_uids))
+    if not unique_uids:
+        return
+    stmt = (
+        update(PushSubscription)
+        .where(PushSubscription.uid.in_(unique_uids))
+        .values(last_used_at=used_at)
+    )
+    await db.execute(stmt)
+    await db.commit()
+
+
+async def list_notification_targets_for_user(
+    db: AsyncSession,
+    user_uid: uuid.UUID,
+    event_type: Literal["starting_soon", "started"],
+    *,
+    email_enabled: bool,
+    webpush_enabled: bool,
+) -> UserNotificationTargets:
+    """Fetch eligible email and Web Push notification targets subscribed to user_uid."""
+    if not email_enabled and not webpush_enabled:
+        return UserNotificationTargets(email_targets=[], push_targets=[])
+
+    event_filter = (
+        User.notify_race_starting_soon.is_(True)
+        if event_type == "starting_soon"
+        else User.notify_race_started.is_(True)
+    )
+    stmt = (
+        select(User)
+        .join(UserSubscription, UserSubscription.subscriber_uid == User.uid)
+        .where(UserSubscription.subscribed_user_uid == user_uid)
+        .where(User.is_active.is_(True))
+        .where(event_filter)
+    )
+    if email_enabled:
+        stmt = stmt.where(User.email_verified.is_(True))
+
+    subscribers = list((await db.execute(stmt)).scalars().all())
+    if not subscribers:
+        return UserNotificationTargets(email_targets=[], push_targets=[])
+
+    email_targets: list[EmailNotificationTarget] = []
+    push_user_uids: list[uuid.UUID] = []
+
+    for subscriber in subscribers:
+        if email_enabled and subscriber.notify_email:
+            email_targets.append(
+                EmailNotificationTarget(
+                    user_uid=subscriber.uid,
+                    email=subscriber.email,
+                    recipient_name=subscriber.display_name or subscriber.username,
+                )
+            )
+        if webpush_enabled and subscriber.notify_web_push:
+            push_user_uids.append(subscriber.uid)
+
+    push_targets: list[PushNotificationTarget] = []
+    if push_user_uids:
+        push_rows = (
+            await db.execute(
+                select(PushSubscription).where(PushSubscription.user_uid.in_(push_user_uids))
+            )
+        ).scalars().all()
+        push_targets = [
+            PushNotificationTarget(
+                subscription_uid=row.uid,
+                user_uid=row.user_uid,
+                endpoint=row.endpoint,
+                p256dh=row.p256dh,
+                auth=row.auth,
+            )
+            for row in push_rows
+        ]
+
+    return UserNotificationTargets(email_targets=email_targets, push_targets=push_targets)
