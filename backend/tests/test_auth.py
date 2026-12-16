@@ -242,6 +242,7 @@ async def test_crud_create_user_maps_username_and_email_integrity_errors(monkeyp
 
     fake_db = AsyncMock()
     fake_db.add = lambda obj: None
+    fake_db.execute = AsyncMock(return_value=_ScalarResult(None))
     fake_db.rollback = AsyncMock()
     monkeypatch.setattr(crud_user, "hash_password_async", AsyncMock(return_value="hashed-pw"))
 
@@ -397,6 +398,11 @@ async def test_app_config_returns_capabilities(monkeypatch):
         monkeypatch.setattr(settings, "vapid_public_key", "")
         monkeypatch.setattr(settings, "prerace_notification_minutes", 15)
         monkeypatch.setattr(settings, "practice_session_retention_hours", 24)
+        monkeypatch.setattr(settings, "cheer_text_max_length", 140)
+        monkeypatch.setattr(settings, "cheer_audio_max_duration_seconds", 30.0)
+        monkeypatch.setattr(settings, "cheer_audio_max_file_size_bytes", 500 * 1024)
+        monkeypatch.setattr(settings, "gpx_max_file_size_bytes", 10 * 1024 * 1024)
+        monkeypatch.setattr(settings, "gpx_max_points", 100_000)
         enabled_resp = await client.get("/api/config")
 
         monkeypatch.setattr(settings, "allow_registration", False)
@@ -405,6 +411,11 @@ async def test_app_config_returns_capabilities(monkeypatch):
         monkeypatch.setattr(settings, "vapid_public_key", "BTestPublicKey")
         monkeypatch.setattr(settings, "prerace_notification_minutes", 30)
         monkeypatch.setattr(settings, "practice_session_retention_hours", 48)
+        monkeypatch.setattr(settings, "cheer_text_max_length", 200)
+        monkeypatch.setattr(settings, "cheer_audio_max_duration_seconds", 45.0)
+        monkeypatch.setattr(settings, "cheer_audio_max_file_size_bytes", 1024 * 1024)
+        monkeypatch.setattr(settings, "gpx_max_file_size_bytes", 20 * 1024 * 1024)
+        monkeypatch.setattr(settings, "gpx_max_points", 200_000)
         disabled_resp = await client.get("/api/config")
 
     assert enabled_resp.status_code == 200
@@ -416,6 +427,11 @@ async def test_app_config_returns_capabilities(monkeypatch):
         "vapid_public_key": None,
         "prerace_notification_minutes": 15,
         "practice_retention_hours": 24,
+        "cheer_text_max_length": 140,
+        "cheer_audio_max_duration_seconds": 30.0,
+        "cheer_audio_max_file_size_bytes": 512000,
+        "gpx_max_file_size_bytes": 10485760,
+        "gpx_max_points": 100000,
     }
     assert disabled_resp.status_code == 200
     assert disabled_resp.json() == {
@@ -426,6 +442,11 @@ async def test_app_config_returns_capabilities(monkeypatch):
         "vapid_public_key": "BTestPublicKey",
         "prerace_notification_minutes": 30,
         "practice_retention_hours": 48,
+        "cheer_text_max_length": 200,
+        "cheer_audio_max_duration_seconds": 45.0,
+        "cheer_audio_max_file_size_bytes": 1048576,
+        "gpx_max_file_size_bytes": 20971520,
+        "gpx_max_points": 200000,
     }
 
 
@@ -501,6 +522,7 @@ async def test_crud_create_user_persists_display_name(monkeypatch):
     added_users: list[User] = []
     fake_db = AsyncMock()
     fake_db.add = lambda obj: added_users.append(obj)
+    fake_db.execute = AsyncMock(return_value=_ScalarResult(None))
     fake_db.commit = AsyncMock()
     fake_db.refresh = AsyncMock()
     monkeypatch.setattr(crud_user, "hash_password_async", AsyncMock(return_value="hashed-pw"))

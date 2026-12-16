@@ -76,11 +76,11 @@
             id="cheer-message-input"
             v-model="textMessage"
             :disabled="submitting"
-            :maxlength="MAX_CHEER_TEXT_LENGTH"
+            :maxlength="maxCheerTextLength"
             placeholder="Keep pushing! You've got this!"
             rows="3"
           />
-          <span slot="hint">{{ textMessage.length }} / {{ MAX_CHEER_TEXT_LENGTH }}</span>
+          <span slot="hint">{{ textMessage.length }} / {{ maxCheerTextLength }}</span>
         </m3e-form-field>
         <m3e-textarea-autosize for="cheer-message-input" :max-rows="5" :min-rows="3" />
       </div>
@@ -104,7 +104,7 @@
                 >
                   <m3e-icon name="mic" />
                 </m3e-fab>
-                <p class="voice-hint">Tap to record a voice cheer (max 30s)</p>
+                <p class="voice-hint">Tap to record a voice cheer (max {{ maxAudioDurationSeconds }}s)</p>
               </div>
             </template>
 
@@ -116,15 +116,15 @@
                 </span>
                 <span
                   class="recording-timer"
-                  :class="{ 'recording-timer--warning': currentDuration >= 25 }"
+                  :class="{ 'recording-timer--warning': currentDuration >= warningDurationSeconds }"
                 >
-                  {{ formatTimer(currentDuration) }} / 00:30
+                  {{ formatTimer(currentDuration) }} / {{ formatTimer(maxAudioDurationSeconds) }}
                 </span>
               </div>
 
               <m3e-linear-progress-indicator
-                :class="{ 'timer-warning': currentDuration >= 25 }"
-                :value="(currentDuration / MAX_AUDIO_DURATION_SECONDS) * 100"
+                :class="{ 'timer-warning': currentDuration >= warningDurationSeconds }"
+                :value="Math.min(100, (currentDuration / maxAudioDurationSeconds) * 100)"
                 variant="wavy"
               />
 
@@ -213,15 +213,14 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import CheerAudioPlayer from '@/components/CheerAudioPlayer.vue'
 import { cheerService } from '@/services/cheer'
 import { useAuthStore } from '@/stores/auth'
+import { useConfigStore } from '@/stores/config'
 import {
   DEFAULT_SENDER_NAME,
-  MAX_CHEER_TEXT_LENGTH,
   MAX_SENDER_NAME_LENGTH,
 } from '@/types/cheer'
 import {
   AudioCheerRecorder,
   isAudioRecordingSupported,
-  MAX_AUDIO_DURATION_SECONDS,
 } from '@/utils/audioRecorder'
 
 const SUPPORTER_NAME_STORAGE_KEY = 'track_cheer_supporter_name'
@@ -242,6 +241,12 @@ const emit = defineEmits<{
 }>()
 
 const authStore = useAuthStore()
+const configStore = useConfigStore()
+
+const maxCheerTextLength = computed(() => configStore.cheerTextMaxLength)
+const maxAudioDurationSeconds = computed(() => configStore.cheerAudioMaxDurationSeconds)
+const maxAudioFileSizeBytes = computed(() => configStore.cheerAudioMaxFileSizeBytes)
+const warningDurationSeconds = computed(() => Math.max(0, maxAudioDurationSeconds.value - 5))
 
 const dialogRef = ref<M3eDialogElement | null>(null)
 const senderFieldRef = ref<M3eFormFieldElement | null>(null)
@@ -299,7 +304,7 @@ const canSubmit = computed(() => {
   if (submitting.value) return false
   if (mode.value === 'text') {
     const trimmed = textMessage.value.trim()
-    return trimmed.length > 0 && trimmed.length <= MAX_CHEER_TEXT_LENGTH
+    return trimmed.length > 0 && trimmed.length <= maxCheerTextLength.value
   }
   return recorderState.value === 'ready' && recordedResult.value !== null
 })
@@ -331,6 +336,7 @@ function persistSenderName(): void {
 async function open(): Promise<void> {
   submitError.value = ''
   audioSupported.value = isAudioRecordingSupported()
+  void configStore.loadConfig().catch(() => {})
   if (!authenticatedSenderName.value && !senderName.value) {
     loadSavedSenderName()
   }
@@ -374,7 +380,7 @@ async function applyPreset(preset: string): Promise<void> {
     textMessage.value = preset
   } else {
     const combined = `${existing} ${preset}`
-    textMessage.value = combined.length <= MAX_CHEER_TEXT_LENGTH ? combined : preset
+    textMessage.value = combined.length <= maxCheerTextLength.value ? combined : preset
   }
   await nextTick()
   messageFieldRef.value?.notifyControlStateChange(false)
@@ -384,7 +390,10 @@ async function startRecording(): Promise<void> {
   submitError.value = ''
   recorderError.value = null
   try {
-    await recorder.startRecording()
+    await recorder.startRecording({
+      maxDurationSeconds: maxAudioDurationSeconds.value,
+      maxFileSizeBytes: maxAudioFileSizeBytes.value,
+    })
   } catch {
     recorderError.value = recorder.error || 'Could not start recording.'
   }
@@ -463,7 +472,7 @@ function drawVisualizer(data: Uint8Array): void {
 
   const styles = getComputedStyle(canvas)
   const barColor =
-    currentDuration.value >= 25
+    currentDuration.value >= warningDurationSeconds.value
       ? styles.getPropertyValue('--md-sys-color-error').trim() || '#ba1a1a'
       : styles.getPropertyValue('--md-sys-color-primary').trim() || '#326941'
 

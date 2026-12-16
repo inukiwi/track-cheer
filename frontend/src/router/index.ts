@@ -10,6 +10,7 @@ declare module 'vue-router' {
   interface RouteMeta {
     layout?: LayoutName
     requiresAuth?: boolean
+    requiresAdmin?: boolean
     guestOnly?: boolean
     fullWidth?: boolean
     hasEndDrawer?: boolean
@@ -30,6 +31,12 @@ const router = createRouter({
       name: 'subscriptions',
       component: () => import('@/views/SubscriptionsView.vue'),
       meta: { layout: 'main', requiresAuth: true },
+    },
+    {
+      path: '/admin',
+      name: 'admin',
+      component: () => import('@/views/AdminView.vue'),
+      meta: { layout: 'main', requiresAuth: true, requiresAdmin: true },
     },
     {
       path: '/user/:username',
@@ -107,6 +114,10 @@ router.beforeEach(async (to) => {
       name: 'login',
       query: to.fullPath !== '/' ? { redirect: to.fullPath } : undefined,
     }
+  }
+
+  if (to.meta.requiresAdmin && !authStore.isAdmin) {
+    return { name: 'home' }
   }
 
   if (to.meta.guestOnly && authStore.isAuthenticated) {

@@ -83,6 +83,20 @@ CurrentUserDependency = Annotated[User, Depends(get_current_user)]
 OptionalCurrentUserDependency = Annotated[User | None, Depends(get_optional_current_user)]
 
 
+async def require_admin_user(current_user: CurrentUserDependency) -> User:
+    """Ensure the authenticated user holds admin privileges."""
+    if not bool(current_user.is_admin):
+        raise AppError(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin access required",
+            code="ADMIN_REQUIRED",
+        )
+    return current_user
+
+
+AdminUserDependency = Annotated[User, Depends(require_admin_user)]
+
+
 async def require_owned_race(
     race_uid: uuid.UUID,
     db: AsyncSessionDependency,

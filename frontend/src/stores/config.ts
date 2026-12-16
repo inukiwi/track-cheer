@@ -22,6 +22,19 @@ export const useConfigStore = defineStore('config', () => {
   const practiceRetentionHours = computed<number>(
     () => config.value?.practice_retention_hours ?? 24,
   )
+  const cheerTextMaxLength = computed<number>(
+    () => config.value?.cheer_text_max_length ?? 140,
+  )
+  const cheerAudioMaxDurationSeconds = computed<number>(
+    () => config.value?.cheer_audio_max_duration_seconds ?? 30,
+  )
+  const cheerAudioMaxFileSizeBytes = computed<number>(
+    () => config.value?.cheer_audio_max_file_size_bytes ?? 500 * 1024,
+  )
+  const gpxMaxFileSizeBytes = computed<number>(
+    () => config.value?.gpx_max_file_size_bytes ?? 10 * 1024 * 1024,
+  )
+  const gpxMaxPoints = computed<number>(() => config.value?.gpx_max_points ?? 100_000)
 
   async function loadConfig(force = false): Promise<AppConfig> {
     if (!force && config.value !== null) {
@@ -54,6 +67,11 @@ export const useConfigStore = defineStore('config', () => {
     vapidPublicKey,
     preraceNotificationMinutes,
     practiceRetentionHours,
+    cheerTextMaxLength,
+    cheerAudioMaxDurationSeconds,
+    cheerAudioMaxFileSizeBytes,
+    gpxMaxFileSizeBytes,
+    gpxMaxPoints,
     loadConfig,
   }
 })

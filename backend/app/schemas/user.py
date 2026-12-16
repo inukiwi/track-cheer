@@ -58,8 +58,14 @@ class UserResponse(BaseModel):
     display_name: str | None = None
     email: str
     is_active: bool
+    is_admin: bool = False
     email_verified: bool = True
     pending_email: str | None = None
+
+    @field_validator("is_admin", mode="before")
+    @classmethod
+    def coerce_is_admin(cls, value: object) -> bool:
+        return bool(value)
 
     model_config = ConfigDict(from_attributes=True)
 

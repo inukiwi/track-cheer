@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api import auth, cheer, race, user, websockets
+from app.api import admin, auth, cheer, race, user, websockets
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal, dispose_engine
 from app.core.errors import AppError
@@ -24,9 +24,11 @@ from app.core.middleware import (
     unhandled_exception_handler,
     validation_exception_handler,
 )
+from app.crud import user as crud_user
 from app.lib.audio import ensure_cheer_audio_dir, get_cheer_audio_dir
 from app.lib.maintenance import run_maintenance_loop
 from app.lib.notifications import shutdown_notifications
+from app.lib.settings_service import load_runtime_settings_from_db
 from app.lib.viewer_hub import viewer_hub
 from app.schemas.config import AppConfigResponse
 from app.schemas.health import HealthResponse, ReadinessResponse
@@ -41,6 +43,13 @@ configure_logging()
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await asyncio.to_thread(ensure_cheer_audio_dir)
+    try:
+        async with AsyncSessionLocal() as db:
+            await load_runtime_settings_from_db(db)
+            if settings.admin_email:
+                await crud_user.ensure_admin_by_email(db, settings.admin_email)
+    except Exception:
+        logger.exception("Failed to initialize database-backed settings on startup")
     maintenance_task = asyncio.create_task(run_maintenance_loop())
     try:
         yield
@@ -101,6 +110,11 @@ async def get_app_config():
         vapid_public_key=settings.vapid_public_key if settings.webpush_enabled else None,
         prerace_notification_minutes=settings.prerace_notification_minutes,
         practice_retention_hours=settings.practice_session_retention_hours,
+        cheer_text_max_length=settings.cheer_text_max_length,
+        cheer_audio_max_duration_seconds=settings.cheer_audio_max_duration_seconds,
+        cheer_audio_max_file_size_bytes=settings.cheer_audio_max_file_size_bytes,
+        gpx_max_file_size_bytes=settings.gpx_max_file_size_bytes,
+        gpx_max_points=settings.gpx_max_points,
     )
 
 
@@ -142,6 +156,7 @@ async def readiness_check():
     return payload
 
 
+app.include_router(admin.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
 app.include_router(user.router, prefix="/api")
 app.include_router(race.router, prefix="/api")

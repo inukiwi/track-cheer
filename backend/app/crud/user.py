@@ -4,13 +4,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.security import hash_password_async
 from app.models.race import Race, RaceSessionType, RaceStatus
+from app.models.refresh_token import RefreshToken
 from app.models.subscription import PushSubscription, UserSubscription
 from app.models.user import User
 from app.schemas.user import (
@@ -70,13 +72,26 @@ def _is_username_integrity_error(exc: IntegrityError) -> bool:
     return "ix_users_username_lower" in message or "username" in message
 
 
+async def has_any_users(db: AsyncSession) -> bool:
+    """Return True if at least one user record exists in the database."""
+    result = await db.execute(select(User.uid).limit(1))
+    return result.scalars().first() is not None
+
+
 async def create_user(
     db: AsyncSession,
     user_data: UserCreate,
     *,
     email_verified: bool = True,
+    is_admin: bool | None = None,
 ) -> User:
     """Create a new user in the database with async Argon2 hashing."""
+    if is_admin is None:
+        if settings.admin_email and user_data.email == settings.admin_email:
+            is_admin = True
+        else:
+            is_admin = not await has_any_users(db)
+
     hashed_password = await hash_password_async(user_data.password)
     db_user = User(
         email=user_data.email,
@@ -84,6 +99,7 @@ async def create_user(
         username=user_data.username,
         display_name=user_data.display_name,
         email_verified=email_verified,
+        is_admin=is_admin,
     )
     db.add(db_user)
     try:
@@ -157,6 +173,89 @@ async def get_user_by_id(db: AsyncSession, user_id: uuid.UUID) -> User | None:
     """Retrieve a user from the database by their ID."""
     result = await db.execute(select(User).where(User.uid == user_id))
     return result.scalars().first()
+
+
+async def ensure_admin_by_email(db: AsyncSession, email: str) -> bool:
+    """Promote the user matching email to admin if found and not yet admin."""
+    user = await get_user_by_email(db, email)
+    if user is None or user.is_admin:
+        return False
+    user.is_admin = True
+    await db.commit()
+    return True
+
+
+async def list_users_for_admin(
+    db: AsyncSession,
+    *,
+    search: str | None = None,
+) -> list[User]:
+    """List users for the admin dashboard, optionally filtered by search query."""
+    stmt = select(User)
+    cleaned = (search or "").strip()
+    if cleaned:
+        pattern = f"%{cleaned}%"
+        stmt = stmt.where(
+            or_(
+                User.username.ilike(pattern),
+                User.display_name.ilike(pattern),
+                User.email.ilike(pattern),
+            )
+        )
+    stmt = stmt.order_by(User.is_admin.desc(), func.lower(User.username).asc())
+    return list((await db.execute(stmt)).scalars().all())
+
+
+async def count_active_admins(db: AsyncSession) -> int:
+    """Return the count of active users with admin privileges."""
+    stmt = (
+        select(func.count())
+        .select_from(User)
+        .where(User.is_admin.is_(True))
+        .where(User.is_active.is_(True))
+    )
+    return int((await db.execute(stmt)).scalar_one())
+
+
+async def revoke_all_user_refresh_tokens(db: AsyncSession, user_uid: uuid.UUID) -> None:
+    """Revoke all active refresh tokens belonging to user_uid."""
+    now = datetime.now(UTC)
+    await db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_uid == user_uid)
+        .where(RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+
+
+async def update_user_admin_flags(
+    db: AsyncSession,
+    target: User,
+    *,
+    is_admin: bool | None = None,
+    is_active: bool | None = None,
+    email_verified: bool | None = None,
+) -> User:
+    """Update admin/active/email_verified flags on a user and persist."""
+    changed = False
+    if is_admin is not None and target.is_admin != is_admin:
+        target.is_admin = is_admin
+        changed = True
+    if is_active is not None and target.is_active != is_active:
+        target.is_active = is_active
+        changed = True
+        if not is_active:
+            await revoke_all_user_refresh_tokens(db, target.uid)
+    if email_verified is not None and target.email_verified != email_verified:
+        target.email_verified = email_verified
+        if email_verified and target.email_verified_at is None:
+            target.email_verified_at = datetime.now(UTC)
+        changed = True
+
+    if changed:
+        await db.commit()
+        await db.refresh(target)
+    return target
 
 
 async def _load_race_highlights_by_user(

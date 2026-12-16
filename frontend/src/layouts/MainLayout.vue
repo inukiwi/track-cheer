@@ -177,6 +177,15 @@ const navItems = computed<NavItem[]>(() => {
       to: `/user/${formatUsernameForUrl(authStore.user.username)}`,
     })
   }
+  if (authStore.isAdmin) {
+    items.push({
+      key: 'admin',
+      name: 'admin',
+      label: 'Admin',
+      icon: 'admin_panel_settings',
+      to: '/admin',
+    })
+  }
   return items
 })
 

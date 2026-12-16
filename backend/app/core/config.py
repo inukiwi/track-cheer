@@ -1,11 +1,14 @@
 import base64
 import binascii
 import json
+import os
 import tomllib
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
 
+from dotenv import dotenv_values
 from py_vapid import Vapid
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -58,6 +61,7 @@ class Settings(BaseSettings):
     refresh_token_expire_days: int = Field(default=30, ge=1)
     allow_registration: bool = True
     allowed_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    admin_email: str = ""
 
     email_enabled: bool = False
     email_from_address: str = ""
@@ -113,6 +117,16 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @field_validator("admin_email", mode="before")
+    @classmethod
+    def normalize_admin_email(cls, value: Any) -> str:
+        if value is None:
+            return ""
+        cleaned = str(value).strip()
+        if not cleaned:
+            return ""
+        return normalize_email(cleaned)
 
     @field_validator("smtp_security", mode="before")
     @classmethod
@@ -255,5 +269,79 @@ class Settings(BaseSettings):
         ).render_as_string(hide_password=False)
 
 
+MANAGED_SETTING_KEYS: tuple[str, ...] = (
+    "app_base_url",
+    "allow_registration",
+    "email_enabled",
+    "email_from_address",
+    "email_from_name",
+    "smtp_host",
+    "smtp_port",
+    "smtp_security",
+    "smtp_username",
+    "smtp_password",
+    "smtp_validate_certs",
+    "smtp_timeout_seconds",
+    "email_verification_token_expire_hours",
+    "password_reset_token_expire_minutes",
+    "webpush_enabled",
+    "vapid_public_key",
+    "vapid_private_key",
+    "vapid_subject",
+    "webpush_timeout_seconds",
+    "prerace_notification_minutes",
+    "telemetry_timeout_seconds",
+    "practice_session_retention_hours",
+    "max_telemetry_batch_size",
+    "cheer_text_max_length",
+    "cheer_audio_max_duration_seconds",
+    "cheer_audio_max_file_size_bytes",
+    "gpx_max_file_size_bytes",
+    "gpx_max_points",
+)
+
+
+def detect_env_overrides(
+    managed_keys: Iterable[str] = MANAGED_SETTING_KEYS,
+    *,
+    env_files: Sequence[Path] | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> frozenset[str]:
+    """Return managed setting keys that have a non-blank value in .env or process env."""
+    merged_lower: dict[str, str | None] = {}
+    candidate_files = (_REPO_ENV_FILE, Path(".env")) if env_files is None else env_files
+    seen_paths: set[Path] = set()
+    for env_path in candidate_files:
+        resolved = env_path.resolve()
+        if resolved in seen_paths or not resolved.is_file():
+            continue
+        seen_paths.add(resolved)
+        for raw_key, raw_value in dotenv_values(resolved).items():
+            merged_lower[raw_key.lower()] = raw_value
+
+    env_map = os.environ if environ is None else environ
+    for raw_key, raw_value in env_map.items():
+        merged_lower[raw_key.lower()] = raw_value
+
+    locked: set[str] = set()
+    for key in managed_keys:
+        raw = merged_lower.get(key.lower())
+        if raw is not None and raw.strip() != "":
+            locked.add(key)
+    return frozenset(locked)
+
+
 # Instantiate the settings object once for the entire application.
 settings = Settings()  # type: ignore
+_ENV_LOCKED_KEYS: frozenset[str] = detect_env_overrides()
+_ENV_SNAPSHOT: dict[str, Any] = {key: getattr(settings, key) for key in MANAGED_SETTING_KEYS}
+
+
+def get_env_locked_keys() -> frozenset[str]:
+    """Return the set of managed setting keys locked by environment variables."""
+    return _ENV_LOCKED_KEYS
+
+
+def get_env_snapshot() -> dict[str, Any]:
+    """Return a copy of the startup environment-resolved values for managed settings."""
+    return dict(_ENV_SNAPSHOT)

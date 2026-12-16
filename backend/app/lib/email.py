@@ -2,8 +2,10 @@ import asyncio
 import html
 import smtplib
 import ssl
+from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formataddr
+from typing import Literal
 from urllib.parse import quote
 
 from app.core.config import settings
@@ -13,18 +15,48 @@ class EmailDeliveryError(Exception):
     """Raised when sending an email via SMTP fails or email support is disabled."""
 
 
+@dataclass(frozen=True, slots=True)
+class SmtpDeliveryConfig:
+    email_from_address: str
+    email_from_name: str
+    smtp_host: str
+    smtp_port: int
+    smtp_security: Literal["starttls", "ssl", "none"]
+    smtp_username: str
+    smtp_password: str
+    smtp_validate_certs: bool
+    smtp_timeout_seconds: float
+
+
+def _config_from_settings() -> SmtpDeliveryConfig:
+    return SmtpDeliveryConfig(
+        email_from_address=settings.email_from_address,
+        email_from_name=settings.email_from_name,
+        smtp_host=settings.smtp_host,
+        smtp_port=settings.smtp_port,
+        smtp_security=settings.smtp_security,
+        smtp_username=settings.smtp_username,
+        smtp_password=settings.smtp_password,
+        smtp_validate_certs=settings.smtp_validate_certs,
+        smtp_timeout_seconds=settings.smtp_timeout_seconds,
+    )
+
+
 def build_email_message(
     to_email: str,
     subject: str,
     text_body: str,
     html_body: str,
+    *,
+    config: SmtpDeliveryConfig | None = None,
 ) -> EmailMessage:
     """Build a multipart plain-text + HTML EmailMessage using configured sender metadata."""
+    cfg = config or _config_from_settings()
     message = EmailMessage()
     from_header = (
-        formataddr((settings.email_from_name, settings.email_from_address))
-        if settings.email_from_name
-        else settings.email_from_address
+        formataddr((cfg.email_from_name, cfg.email_from_address))
+        if cfg.email_from_name
+        else cfg.email_from_address
     )
     message["From"] = from_header
     message["To"] = to_email
@@ -34,42 +66,46 @@ def build_email_message(
     return message
 
 
-def _build_ssl_context() -> ssl.SSLContext:
+def _build_ssl_context(validate_certs: bool) -> ssl.SSLContext:
     ctx = ssl.create_default_context()
-    if not settings.smtp_validate_certs:
+    if not validate_certs:
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
     return ctx
 
 
-def _send_smtp_sync(message: EmailMessage) -> None:
+def _send_smtp_sync(
+    message: EmailMessage,
+    config: SmtpDeliveryConfig | None = None,
+) -> None:
+    cfg = config or _config_from_settings()
     try:
-        if settings.smtp_security == "ssl":
+        if cfg.smtp_security == "ssl":
             with smtplib.SMTP_SSL(
-                settings.smtp_host,
-                settings.smtp_port,
-                timeout=settings.smtp_timeout_seconds,
-                context=_build_ssl_context(),
+                cfg.smtp_host,
+                cfg.smtp_port,
+                timeout=cfg.smtp_timeout_seconds,
+                context=_build_ssl_context(cfg.smtp_validate_certs),
             ) as server:
-                if settings.smtp_username:
-                    server.login(settings.smtp_username, settings.smtp_password)
+                if cfg.smtp_username:
+                    server.login(cfg.smtp_username, cfg.smtp_password)
                 server.send_message(message)
             return
 
         with smtplib.SMTP(
-            settings.smtp_host,
-            settings.smtp_port,
-            timeout=settings.smtp_timeout_seconds,
+            cfg.smtp_host,
+            cfg.smtp_port,
+            timeout=cfg.smtp_timeout_seconds,
         ) as server:
             server.ehlo()
-            if settings.smtp_security == "starttls":
-                server.starttls(context=_build_ssl_context())
+            if cfg.smtp_security == "starttls":
+                server.starttls(context=_build_ssl_context(cfg.smtp_validate_certs))
                 server.ehlo()
-            if settings.smtp_username:
-                server.login(settings.smtp_username, settings.smtp_password)
+            if cfg.smtp_username:
+                server.login(cfg.smtp_username, cfg.smtp_password)
             server.send_message(message)
     except (smtplib.SMTPException, OSError) as exc:
-        raise EmailDeliveryError("Failed to send email via SMTP") from exc
+        raise EmailDeliveryError(f"Failed to send email via SMTP: {exc}") from exc
 
 
 async def send_email(
@@ -81,13 +117,42 @@ async def send_email(
     """Send an email asynchronously using a worker thread for blocking SMTP I/O."""
     if not settings.email_enabled:
         raise EmailDeliveryError("Email support is disabled")
+    cfg = _config_from_settings()
     message = build_email_message(
         to_email=to_email,
         subject=subject,
         text_body=text_body,
         html_body=html_body,
+        config=cfg,
     )
-    await asyncio.to_thread(_send_smtp_sync, message)
+    await asyncio.to_thread(_send_smtp_sync, message, cfg)
+
+
+async def send_test_email(to_email: str, config: SmtpDeliveryConfig) -> None:
+    """Send a test email using explicit SMTP config without requiring email_enabled."""
+    subject = "Track & Cheer — Test Email"
+    intro = (
+        "This is a test email from your Track & Cheer Admin dashboard. "
+        "Your SMTP configuration is working."
+    )
+    footer = f"Configured base URL: {settings.app_base_url}"
+    text_body = f"Hi,\n\n{intro}\n\n{footer}\n"
+    html_body = _render_html_email(
+        heading="SMTP test successful",
+        greeting_name="Admin",
+        intro=intro,
+        button_label="Open Track & Cheer",
+        action_url=settings.app_base_url or "http://localhost",
+        footer=footer,
+    )
+    message = build_email_message(
+        to_email=to_email,
+        subject=subject,
+        text_body=text_body,
+        html_body=html_body,
+        config=config,
+    )
+    await asyncio.to_thread(_send_smtp_sync, message, config)
 
 
 def _render_html_email(

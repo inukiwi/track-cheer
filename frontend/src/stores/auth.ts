@@ -21,6 +21,7 @@ export const useAuthStore = defineStore('auth', () => {
   const loading = ref(false)
 
   const isAuthenticated = computed(() => user.value !== null)
+  const isAdmin = computed(() => Boolean(user.value?.is_admin))
   const displayName = computed(() => getUserDisplayName(user.value))
 
   async function initialize(): Promise<void> {
@@ -158,6 +159,7 @@ export const useAuthStore = defineStore('auth', () => {
     initialized,
     loading,
     isAuthenticated,
+    isAdmin,
     displayName,
     initialize,
     login,

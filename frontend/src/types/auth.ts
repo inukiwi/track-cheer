@@ -8,6 +8,7 @@ export interface User {
   display_name: string | null
   email: string
   is_active: boolean
+  is_admin: boolean
   email_verified: boolean
   pending_email: string | null
 }
@@ -49,6 +50,11 @@ export interface AppConfig {
   vapid_public_key: string | null
   prerace_notification_minutes: number
   practice_retention_hours?: number
+  cheer_text_max_length?: number
+  cheer_audio_max_duration_seconds?: number
+  cheer_audio_max_file_size_bytes?: number
+  gpx_max_file_size_bytes?: number
+  gpx_max_points?: number
 }
 
 export interface SubscribedRaceSummary {

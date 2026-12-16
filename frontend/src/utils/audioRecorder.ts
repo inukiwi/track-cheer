@@ -58,6 +58,11 @@ function formatRecordingError(error: unknown): string {
   return 'Could not start audio recording.'
 }
 
+export interface AudioRecorderLimits {
+  maxDurationSeconds?: number
+  maxFileSizeBytes?: number
+}
+
 export class AudioCheerRecorder {
   public state: RecorderState = 'inactive'
   public duration = 0
@@ -67,6 +72,9 @@ export class AudioCheerRecorder {
   public onStateChange?: (state: RecorderState) => void
   public onDurationUpdate?: (seconds: number) => void
   public onVisualizerData?: (data: Uint8Array) => void
+
+  private maxDurationSeconds = MAX_AUDIO_DURATION_SECONDS
+  private maxFileSizeBytes = MAX_AUDIO_FILE_SIZE_BYTES
 
   private mediaStream: MediaStream | null = null
   private audioContext: AudioContext | null = null
@@ -79,11 +87,19 @@ export class AudioCheerRecorder {
   private timerInterval: number | null = null
   private visualizerInterval: number | null = null
 
-  async startRecording(): Promise<void> {
+  async startRecording(limits: AudioRecorderLimits = {}): Promise<void> {
     this.cleanup()
     this.error = null
     this.duration = 0
     this.result = null
+    this.maxDurationSeconds =
+      limits.maxDurationSeconds && limits.maxDurationSeconds > 0
+        ? limits.maxDurationSeconds
+        : MAX_AUDIO_DURATION_SECONDS
+    this.maxFileSizeBytes =
+      limits.maxFileSizeBytes && limits.maxFileSizeBytes >= 1024
+        ? limits.maxFileSizeBytes
+        : MAX_AUDIO_FILE_SIZE_BYTES
 
     try {
       if (!isAudioRecordingSupported()) {
@@ -140,10 +156,10 @@ export class AudioCheerRecorder {
 
       this.timerInterval = window.setInterval(() => {
         const elapsed = (performance.now() - this.startTime) / 1000
-        this.duration = Math.min(elapsed, MAX_AUDIO_DURATION_SECONDS)
+        this.duration = Math.min(elapsed, this.maxDurationSeconds)
         this.onDurationUpdate?.(this.duration)
 
-        if (elapsed >= MAX_AUDIO_DURATION_SECONDS) {
+        if (elapsed >= this.maxDurationSeconds) {
           void this.stopRecording()
         }
       }, 50)
@@ -175,7 +191,7 @@ export class AudioCheerRecorder {
 
     const finalDuration = Math.min(
       (performance.now() - this.startTime) / 1000,
-      MAX_AUDIO_DURATION_SECONDS,
+      this.maxDurationSeconds,
     )
     this.duration = finalDuration
 
@@ -200,15 +216,16 @@ export class AudioCheerRecorder {
 
           const oggOpusBlob = await ensureOggOpus(rawBlob, finalDuration, this.sampleRate)
 
-          if (finalDuration > MAX_AUDIO_DURATION_SECONDS) {
+          if (finalDuration > this.maxDurationSeconds) {
             throw new Error(
-              `Recording duration (${finalDuration.toFixed(1)}s) exceeds limit of ${MAX_AUDIO_DURATION_SECONDS}s.`,
+              `Recording duration (${finalDuration.toFixed(1)}s) exceeds limit of ${this.maxDurationSeconds}s.`,
             )
           }
 
-          if (oggOpusBlob.size > MAX_AUDIO_FILE_SIZE_BYTES) {
+          if (oggOpusBlob.size > this.maxFileSizeBytes) {
+            const maxKb = Math.round(this.maxFileSizeBytes / 1024)
             throw new Error(
-              `Recording size (${(oggOpusBlob.size / 1024).toFixed(0)} KB) exceeds limit of 500 KB.`,
+              `Recording size (${(oggOpusBlob.size / 1024).toFixed(0)} KB) exceeds limit of ${maxKb} KB.`,
             )
           }
 

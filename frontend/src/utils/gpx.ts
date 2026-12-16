@@ -41,15 +41,22 @@ export function isGpxFilename(filename: string | null | undefined): boolean {
 /**
  * Validates file extension and byte size against backend upload limits.
  */
-export function validateGpxFile(file: { name: string; size: number }): string | null {
+export function validateGpxFile(
+  file: { name: string; size: number },
+  maxSizeBytes = MAX_GPX_FILE_SIZE_BYTES,
+): string | null {
   if (!isGpxFilename(file.name)) {
     return 'Invalid file format: please select a .gpx file'
   }
   if (file.size <= 0) {
     return 'The selected GPX file is empty'
   }
-  if (file.size > MAX_GPX_FILE_SIZE_BYTES) {
-    return `GPX file exceeds the ${Math.round(MAX_GPX_FILE_SIZE_BYTES / (1024 * 1024))} MB size limit`
+  if (file.size > maxSizeBytes) {
+    const label =
+      maxSizeBytes >= 1024 * 1024 && maxSizeBytes % (1024 * 1024) === 0
+        ? `${maxSizeBytes / (1024 * 1024)} MB`
+        : formatFileSize(maxSizeBytes)
+    return `GPX file exceeds the ${label} size limit`
   }
   return null
 }
@@ -65,7 +72,7 @@ function parseCoordinate(raw: string | null, min: number, max: number, label: st
   return value
 }
 
-function extractTrackPointsWithDomParser(xmlText: string): RouteCoordinate[] {
+function extractTrackPointsWithDomParser(xmlText: string, maxPoints: number): RouteCoordinate[] {
   const doc = new DOMParser().parseFromString(xmlText, 'application/xml')
   if (doc.getElementsByTagName('parsererror').length > 0) {
     throw new Error('Failed to parse GPX file')
@@ -80,8 +87,8 @@ function extractTrackPointsWithDomParser(xmlText: string): RouteCoordinate[] {
     const latitude = parseCoordinate(el.getAttribute('lat'), -90, 90, 'latitude')
     const longitude = parseCoordinate(el.getAttribute('lon'), -180, 180, 'longitude')
     route.push({ latitude, longitude })
-    if (route.length > MAX_GPX_POINTS) {
-      throw new Error(`GPX file exceeds the maximum allowed ${MAX_GPX_POINTS.toLocaleString()} track points`)
+    if (route.length > maxPoints) {
+      throw new Error(`GPX file exceeds the maximum allowed ${maxPoints.toLocaleString()} track points`)
     }
   }
   return route
@@ -92,7 +99,7 @@ function extractAttr(attrs: string, name: string): string | null {
   return match ? (match[1] ?? match[2] ?? null) : null
 }
 
-function extractTrackPointsFallback(xmlText: string): RouteCoordinate[] {
+function extractTrackPointsFallback(xmlText: string, maxPoints: number): RouteCoordinate[] {
   if (!/<(?:\w+:)?gpx\b/i.test(xmlText) || !/<\/(?:\w+:)?gpx\s*>/i.test(xmlText)) {
     throw new Error('Failed to parse GPX file')
   }
@@ -105,8 +112,8 @@ function extractTrackPointsFallback(xmlText: string): RouteCoordinate[] {
     const latitude = parseCoordinate(extractAttr(attrs, 'lat'), -90, 90, 'latitude')
     const longitude = parseCoordinate(extractAttr(attrs, 'lon'), -180, 180, 'longitude')
     route.push({ latitude, longitude })
-    if (route.length > MAX_GPX_POINTS) {
-      throw new Error(`GPX file exceeds the maximum allowed ${MAX_GPX_POINTS.toLocaleString()} track points`)
+    if (route.length > maxPoints) {
+      throw new Error(`GPX file exceeds the maximum allowed ${maxPoints.toLocaleString()} track points`)
     }
   }
   return route
@@ -115,7 +122,10 @@ function extractTrackPointsFallback(xmlText: string): RouteCoordinate[] {
 /**
  * Parses GPX XML text and computes a preview of point count and planned distance.
  */
-export function parseGpxRoutePreview(xmlText: string): GpxRoutePreview {
+export function parseGpxRoutePreview(
+  xmlText: string,
+  maxPoints = MAX_GPX_POINTS,
+): GpxRoutePreview {
   const headerSample = xmlText.slice(0, HEADER_SCAN_LENGTH).toLowerCase()
   if (headerSample.includes('<!doctype') || headerSample.includes('<!entity')) {
     throw new Error('XML DOCTYPE and ENTITY declarations are not permitted')
@@ -123,8 +133,8 @@ export function parseGpxRoutePreview(xmlText: string): GpxRoutePreview {
 
   const route =
     typeof DOMParser !== 'undefined'
-      ? extractTrackPointsWithDomParser(xmlText)
-      : extractTrackPointsFallback(xmlText)
+      ? extractTrackPointsWithDomParser(xmlText, maxPoints)
+      : extractTrackPointsFallback(xmlText, maxPoints)
 
   if (route.length === 0) {
     throw new Error('GPX file contains no track points')

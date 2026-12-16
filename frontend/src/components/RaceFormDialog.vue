@@ -282,7 +282,7 @@
                 <m3e-icon class="dropzone-icon" name="upload_file" />
                 <div class="dropzone-title">Drop a GPX file here or browse</div>
                 <p class="dropzone-subtitle">
-                  Optional · .gpx up to 10 MB for distance &amp; ETA projections
+                  Optional · .gpx up to {{ formatFileSize(gpxMaxFileSizeBytes) }} for distance &amp; ETA projections
                 </p>
                 <m3e-button :disabled="submitting" variant="tonal" @click="triggerFilePicker">
                   <m3e-icon slot="icon" name="folder_open" />
@@ -455,6 +455,8 @@ const createdRaceWithoutGpx = ref<Race | null>(null)
 
 const isPractice = computed(() => sessionType.value === 'practice')
 const practiceRetentionHours = computed(() => configStore.practiceRetentionHours)
+const gpxMaxFileSizeBytes = computed(() => configStore.gpxMaxFileSizeBytes)
+const gpxMaxPoints = computed(() => configStore.gpxMaxPoints)
 const dialogHeaderIcon = computed(() => {
   if (mode.value === 'edit') return 'edit'
   return isPractice.value ? 'bolt' : 'add_circle'
@@ -788,7 +790,7 @@ async function processSelectedFile(file: File): Promise<void> {
   gpxError.value = ''
   submitError.value = ''
 
-  const fileError = validateGpxFile(file)
+  const fileError = validateGpxFile(file, gpxMaxFileSizeBytes.value)
   if (fileError) {
     gpxError.value = fileError
     selectedFile.value = null
@@ -798,7 +800,7 @@ async function processSelectedFile(file: File): Promise<void> {
 
   try {
     const xmlText = await file.text()
-    const preview = parseGpxRoutePreview(xmlText)
+    const preview = parseGpxRoutePreview(xmlText, gpxMaxPoints.value)
     selectedFile.value = file
     gpxPreview.value = preview
     removeExistingRoute.value = false
