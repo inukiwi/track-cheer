@@ -250,7 +250,12 @@
         <m3e-button :disabled="generating" variant="text" @click="closeRotateDialog">
           Cancel
         </m3e-button>
-        <m3e-button :disabled="generating" variant="filled" @click="runGenerateVapidKeys">
+        <m3e-button
+          class="button-danger"
+          :disabled="generating"
+          variant="filled"
+          @click="runGenerateVapidKeys"
+        >
           {{ generating ? 'Generating…' : 'Regenerate & clear subscriptions' }}
         </m3e-button>
       </div>

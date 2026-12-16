@@ -64,3 +64,18 @@ m3e-dialog [slot="header"] > span {
   text-box-trim: trim-both;
   text-box-edge: cap alphabetic;
 }
+
+.button-danger {
+  --m3e-filled-button-container-color: var(--md-sys-color-error);
+  --m3e-filled-button-label-text-color: var(--md-sys-color-on-error);
+  --m3e-filled-button-icon-color: var(--md-sys-color-on-error);
+  --m3e-filled-button-hover-label-text-color: var(--md-sys-color-on-error);
+  --m3e-filled-button-hover-icon-color: var(--md-sys-color-on-error);
+  --m3e-filled-button-hover-state-layer-color: var(--md-sys-color-on-error);
+  --m3e-filled-button-focus-label-text-color: var(--md-sys-color-on-error);
+  --m3e-filled-button-focus-icon-color: var(--md-sys-color-on-error);
+  --m3e-filled-button-focus-state-layer-color: var(--md-sys-color-on-error);
+  --m3e-filled-button-pressed-label-text-color: var(--md-sys-color-on-error);
+  --m3e-filled-button-pressed-icon-color: var(--md-sys-color-on-error);
+  --m3e-filled-button-pressed-state-layer-color: var(--md-sys-color-on-error);
+}

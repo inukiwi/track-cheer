@@ -27,7 +27,7 @@
         Cancel
       </m3e-button>
       <m3e-button
-        class="delete-confirm-button"
+        class="button-danger"
         :disabled="deleting"
         variant="filled"
         @click="confirmDelete"
@@ -135,20 +135,5 @@ defineExpose({ open, close })
   display: flex;
   justify-content: flex-end;
   gap: 0.5rem;
-}
-
-.delete-confirm-button {
-  --m3e-filled-button-container-color: var(--md-sys-color-error);
-  --m3e-filled-button-label-text-color: var(--md-sys-color-on-error);
-  --m3e-filled-button-icon-color: var(--md-sys-color-on-error);
-  --m3e-filled-button-hover-label-text-color: var(--md-sys-color-on-error);
-  --m3e-filled-button-hover-icon-color: var(--md-sys-color-on-error);
-  --m3e-filled-button-hover-state-layer-color: var(--md-sys-color-on-error);
-  --m3e-filled-button-focus-label-text-color: var(--md-sys-color-on-error);
-  --m3e-filled-button-focus-icon-color: var(--md-sys-color-on-error);
-  --m3e-filled-button-focus-state-layer-color: var(--md-sys-color-on-error);
-  --m3e-filled-button-pressed-label-text-color: var(--md-sys-color-on-error);
-  --m3e-filled-button-pressed-icon-color: var(--md-sys-color-on-error);
-  --m3e-filled-button-pressed-state-layer-color: var(--md-sys-color-on-error);
 }
 </style>
