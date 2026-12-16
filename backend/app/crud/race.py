@@ -283,6 +283,28 @@ async def list_races(
     return result.scalars().all()
 
 
+async def get_active_session_for_user(db: AsyncSession, user_uid: uuid.UUID) -> Race | None:
+    """Retrieve the user's currently active race or practice session, if any."""
+    session_type_rank = case(
+        (Race.session_type == RaceSessionType.RACE.value, 0),
+        else_=1,
+    )
+    stmt = (
+        select(Race)
+        .options(*_race_summary_options())
+        .where(Race.user_uid == user_uid)
+        .where(Race.status == RaceStatus.ACTIVE.value)
+        .order_by(
+            Race.last_telemetry_at.desc().nullslast(),
+            session_type_rank.asc(),
+            Race.created_at.desc(),
+        )
+        .limit(1)
+    )
+    result = await db.execute(stmt)
+    return result.scalars().first()
+
+
 async def list_public_races_for_user(
     db: AsyncSession,
     user_uid: uuid.UUID,

@@ -204,9 +204,11 @@
           <template v-for="(sub, index) in subscriptions" :key="sub.user_uid">
             <div class="subscription-row">
               <m3e-list-action class="subscription-row-action" @click="openUserProfile(sub)">
-                <m3e-avatar slot="leading" class="subscription-avatar">
-                  {{ getUserInitials(sub) }}
-                </m3e-avatar>
+                <UserAvatar
+                  slot="leading"
+                  :active="Boolean(sub.live_race)"
+                  :initials="getUserInitials(sub)"
+                />
                 {{ getUserDisplayName(sub) }}
                 <span slot="supporting-text">
                   {{ formatSubscriptionMeta(sub) }}
@@ -242,8 +244,11 @@
                   variant="tonal"
                   @click="openLiveRace(sub)"
                 >
-                  <m3e-icon slot="icon" name="directions_run" />
-                  Live
+                  <m3e-icon
+                    slot="icon"
+                    :name="sub.live_race.session_type === 'practice' ? 'bolt' : 'directions_run'"
+                  />
+                  {{ sub.live_race.session_type === 'practice' ? 'Live practice' : 'Live' }}
                 </m3e-button>
 
                 <m3e-icon-button
@@ -280,6 +285,7 @@ import type {
 import { M3eSnackbar } from '@m3e/web/snackbar'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import UserAvatar from '@/components/UserAvatar.vue'
 import { userService } from '@/services/user'
 import { useAuthStore } from '@/stores/auth'
 import { useConfigStore } from '@/stores/config'
@@ -637,7 +643,8 @@ function unsubscribeBtnId(userUid: string): string {
 function formatSubscriptionMeta(sub: UserSubscription): string {
   const parts = [`@${sub.username}`]
   if (sub.live_race) {
-    parts.push(`Live: ${sub.live_race.name}`)
+    const livePrefix = sub.live_race.session_type === 'practice' ? 'Live practice' : 'Live'
+    parts.push(`${livePrefix}: ${sub.live_race.name}`)
   } else if (sub.next_scheduled_race) {
     const scheduled = formatScheduledStart(sub.next_scheduled_race.scheduled_start_at)
     parts.push(
@@ -773,11 +780,6 @@ function formatDeviceMeta(device: PushSubscriptionRecord): string {
 
 .subscription-row-action {
   min-width: 0;
-}
-
-.subscription-avatar {
-  --m3e-avatar-color: var(--md-sys-color-primary-container);
-  --m3e-avatar-label-color: var(--md-sys-color-on-primary-container);
 }
 
 .subscription-row-trailing {

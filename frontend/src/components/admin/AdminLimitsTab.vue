@@ -268,19 +268,6 @@ function isLocked(key: string): boolean {
   return props.envOverrides.includes(key)
 }
 
-function formatSecondsHint(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return '0s'
-  const rounded = Math.round(seconds)
-  if (rounded < 60) return `${rounded}s`
-  if (rounded >= 3600 && rounded % 3600 === 0) {
-    const hrs = rounded / 3600
-    return hrs === 1 ? '1 hr' : `${hrs} hrs`
-  }
-  const mins = Math.floor(rounded / 60)
-  const rem = rounded % 60
-  return rem === 0 ? `${mins} min` : `${mins}m ${rem}s`
-}
-
 const allLocked = computed(() => LIMIT_KEYS.every((key) => isLocked(key)))
 
 async function handleSave(): Promise<void> {

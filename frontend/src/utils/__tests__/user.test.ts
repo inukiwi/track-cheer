@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   formatUsernameForUrl,
+  getActiveSessionFromProfile,
   getUserDisplayName,
   getUserInitials,
   getUserProfileRoute,
@@ -77,5 +78,94 @@ describe('getUserProfileRoute', () => {
       name: 'user-profile',
       params: { username: 'trail_runner-1' },
     })
+  })
+})
+
+describe('getActiveSessionFromProfile', () => {
+  it('prefers explicit active_session summary for both race and practice sessions', () => {
+    const activePractice = {
+      uid: 'practice-1',
+      slug: 'practice-session',
+      name: 'Track Intervals',
+      session_type: 'practice' as const,
+      status: 'active' as const,
+      scheduled_start_at: null,
+    }
+    assert.deepEqual(
+      getActiveSessionFromProfile({
+        active_session: activePractice,
+        races: [],
+      }),
+      activePractice,
+    )
+
+    const activeRace = {
+      uid: 'race-1',
+      slug: 'city-10k',
+      name: 'City 10K',
+      session_type: 'race' as const,
+      status: 'active' as const,
+      scheduled_start_at: '2026-10-18T07:30:00Z',
+    }
+    assert.deepEqual(
+      getActiveSessionFromProfile({
+        active_session: activeRace,
+        races: [],
+      }),
+      activeRace,
+    )
+  })
+
+  it('falls back to an active race in races when active_session is absent', () => {
+    assert.deepEqual(
+      getActiveSessionFromProfile({
+        active_session: null,
+        races: [
+          {
+            uid: 'race-0',
+            slug: 'past-5k',
+            name: 'Past 5K',
+            status: 'finished',
+            route: [],
+          },
+          {
+            uid: 'race-2',
+            slug: 'marathon',
+            name: 'Autumn Marathon',
+            status: 'active',
+            scheduled_start_at: '2026-10-18T08:00:00Z',
+            route: [],
+          },
+        ],
+      }),
+      {
+        uid: 'race-2',
+        slug: 'marathon',
+        name: 'Autumn Marathon',
+        session_type: 'race',
+        status: 'active',
+        scheduled_start_at: '2026-10-18T08:00:00Z',
+      },
+    )
+  })
+
+  it('returns null when profile is missing or has no active session', () => {
+    assert.equal(getActiveSessionFromProfile(null), null)
+    assert.equal(getActiveSessionFromProfile(undefined), null)
+    assert.equal(
+      getActiveSessionFromProfile({
+        active_session: null,
+        races: [
+          {
+            uid: 'race-1',
+            slug: 'upcoming-10k',
+            name: 'Upcoming 10K',
+            status: 'inactive',
+            route: [],
+          },
+        ],
+      }),
+      null,
+    )
   })
 })

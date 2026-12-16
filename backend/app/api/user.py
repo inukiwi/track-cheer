@@ -514,6 +514,7 @@ async def get_public_user_profile(
         else None
     )
     subscriber_count = await crud_user.count_user_subscribers(db=db, user_uid=target_user.uid)
+    active_session = await crud_race.get_active_session_for_user(db=db, user_uid=target_user.uid)
     races = await crud_race.list_public_races_for_user(db=db, user_uid=target_user.uid)
 
     return PublicUserProfileResponse(
@@ -525,6 +526,11 @@ async def get_public_user_profile(
         subscribe_races=sub.subscribe_races if sub is not None else False,
         subscribe_practice=sub.subscribe_practice if sub is not None else False,
         is_self=is_self,
+        active_session=(
+            SubscribedRaceSummary.model_validate(active_session)
+            if active_session is not None
+            else None
+        ),
         races=[RaceResponse.model_validate(race) for race in races],
     )
 

@@ -1,4 +1,4 @@
-import type { Race, RaceStatus } from '@/types/race'
+import type { Race, RaceSessionType, RaceStatus } from '@/types/race'
 
 export const MAX_DISPLAY_NAME_LENGTH = 255
 
@@ -61,6 +61,7 @@ export interface SubscribedRaceSummary {
   uid: string
   slug: string
   name: string
+  session_type?: RaceSessionType
   status: RaceStatus
   scheduled_start_at: string | null
 }
@@ -90,6 +91,7 @@ export interface PublicUserProfile {
   subscribe_races: boolean
   subscribe_practice: boolean
   is_self: boolean
+  active_session?: SubscribedRaceSummary | null
   races: Race[]
 }
 

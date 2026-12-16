@@ -11,7 +11,7 @@ from app.lib.validators import (
     NormalizedUsername,
     OptionalDisplayName,
 )
-from app.models.race import RaceStatus
+from app.models.race import RaceSessionType, RaceStatus
 from app.schemas.race import RaceResponse
 
 _BASE64URL_REGEX = re.compile(r"^[A-Za-z0-9_-]+=*$")
@@ -74,8 +74,14 @@ class SubscribedRaceSummary(BaseModel):
     uid: uuid.UUID
     slug: str
     name: str
+    session_type: RaceSessionType = RaceSessionType.RACE
     status: RaceStatus
     scheduled_start_at: datetime | None = None
+
+    @field_validator("session_type", mode="before")
+    @classmethod
+    def default_session_type(cls, value: RaceSessionType | str | None) -> RaceSessionType | str:
+        return RaceSessionType.RACE if value is None else value
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -116,6 +122,7 @@ class PublicUserProfileResponse(BaseModel):
     subscribe_races: bool = False
     subscribe_practice: bool = False
     is_self: bool = False
+    active_session: SubscribedRaceSummary | None = None
     races: list[RaceResponse] = Field(default_factory=list)
 
 

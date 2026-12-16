@@ -1,4 +1,4 @@
-import type { User } from '../types/auth'
+import type { PublicUserProfile, SubscribedRaceSummary, User } from '../types/auth'
 
 export const MAX_USERNAME_LENGTH = 64
 export const USERNAME_PATTERN = '[A-Za-z0-9_-]+'
@@ -77,5 +77,29 @@ export function getUserProfileRoute(username: string): {
   return {
     name: 'user-profile',
     params: { username: formatUsernameForUrl(username) },
+  }
+}
+
+/**
+ * Returns the user's active race or practice session from a public profile,
+ * preferring the explicit active_session summary and falling back to an active
+ * race in the public races list.
+ */
+export function getActiveSessionFromProfile(
+  profile: Pick<PublicUserProfile, 'active_session' | 'races'> | null | undefined,
+): SubscribedRaceSummary | null {
+  if (!profile) return null
+  if (profile.active_session) {
+    return profile.active_session
+  }
+  const activeRace = profile.races.find((race) => race.status === 'active')
+  if (!activeRace) return null
+  return {
+    uid: activeRace.uid,
+    slug: activeRace.slug,
+    name: activeRace.name,
+    session_type: activeRace.session_type ?? 'race',
+    status: activeRace.status,
+    scheduled_start_at: activeRace.scheduled_start_at ?? null,
   }
 }

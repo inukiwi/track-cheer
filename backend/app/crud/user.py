@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -262,24 +262,37 @@ async def _load_race_highlights_by_user(
     db: AsyncSession,
     user_uids: Sequence[uuid.UUID],
 ) -> tuple[dict[uuid.UUID, Race], dict[uuid.UUID, Race]]:
-    """Load the live race and earliest upcoming scheduled race for each target user."""
+    """Load the active session (race or practice) and earliest upcoming scheduled race per user."""
     if not user_uids:
         return {}, {}
 
     now = datetime.now(UTC)
+    active_telemetry_order = case(
+        (Race.status == RaceStatus.ACTIVE.value, Race.last_telemetry_at),
+        else_=None,
+    )
+    session_type_rank = case(
+        (Race.session_type == RaceSessionType.RACE.value, 0),
+        else_=1,
+    )
     stmt = (
         select(Race)
         .where(Race.user_uid.in_(list(user_uids)))
-        .where(Race.session_type == RaceSessionType.RACE.value)
         .where(
             (Race.status == RaceStatus.ACTIVE.value)
             | (
-                (Race.status == RaceStatus.INACTIVE.value)
+                (Race.session_type == RaceSessionType.RACE.value)
+                & (Race.status == RaceStatus.INACTIVE.value)
                 & Race.scheduled_start_at.is_not(None)
                 & (Race.scheduled_start_at > now)
             )
         )
-        .order_by(Race.scheduled_start_at.asc().nullslast())
+        .order_by(
+            active_telemetry_order.desc().nullslast(),
+            session_type_rank.asc(),
+            Race.scheduled_start_at.asc().nullslast(),
+            Race.created_at.desc(),
+        )
     )
     races = list((await db.execute(stmt)).scalars().all())
 
@@ -290,7 +303,11 @@ async def _load_race_highlights_by_user(
             continue
         if race.status == RaceStatus.ACTIVE.value:
             live_by_user.setdefault(race.user_uid, race)
-        elif race.status == RaceStatus.INACTIVE.value and race.scheduled_start_at is not None:
+        elif (
+            race.session_type == RaceSessionType.RACE.value
+            and race.status == RaceStatus.INACTIVE.value
+            and race.scheduled_start_at is not None
+        ):
             next_by_user.setdefault(race.user_uid, race)
 
     return live_by_user, next_by_user

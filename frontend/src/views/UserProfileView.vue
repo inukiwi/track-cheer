@@ -20,62 +20,90 @@
 
     <template v-else>
       <m3e-card class="profile-header-card" variant="outlined">
-        <div slot="content" class="profile-header">
-          <div class="profile-identity">
-            <m3e-avatar class="profile-avatar">{{ initials }}</m3e-avatar>
-            <div class="profile-identity-text">
-              <m3e-heading level="1" size="small" variant="headline">
-                {{ displayName }}
-              </m3e-heading>
-              <p class="profile-meta">
-                @{{ profile.username }} · {{ subscriberCountLabel }}
-              </p>
+        <div slot="content" class="profile-header-content">
+          <div class="profile-header">
+            <div class="profile-identity">
+              <UserAvatar
+                id="profile-avatar"
+                :active="Boolean(activeSession)"
+                :aria-label="activeSessionAvatarLabel"
+                :initials="initials"
+                size="3.25rem"
+                :to="activeSessionRoute"
+              />
+              <m3e-tooltip v-if="activeSession" for="profile-avatar" position="below">
+                {{ activeSessionAvatarLabel }}
+              </m3e-tooltip>
+              <div class="profile-identity-text">
+                <m3e-heading level="1" size="small" variant="headline">
+                  {{ displayName }}
+                </m3e-heading>
+                <p class="profile-meta">
+                  @{{ profile.username }} · {{ subscriberCountLabel }}
+                </p>
+              </div>
+            </div>
+
+            <div class="profile-actions">
+              <m3e-button
+                v-if="profile.is_self"
+                variant="tonal"
+                @click="copyProfileLink"
+              >
+                <m3e-icon slot="icon" name="share" />
+                Copy profile link
+              </m3e-button>
+
+              <template v-else-if="authStore.isAuthenticated">
+                <SubscriptionControl
+                  default-scope="races"
+                  :display-name="displayName"
+                  :is-subscribed="profile.is_subscribed"
+                  :subscribe-practice="profile.subscribe_practice"
+                  :subscribe-races="profile.subscribe_races"
+                  :username="profile.username"
+                  @updated="handleSubscriptionUpdated"
+                />
+
+                <m3e-icon-button
+                  v-if="profile.is_subscribed"
+                  id="profile-notif-settings-btn"
+                  aria-label="Notification preferences"
+                  @click="goToSubscriptions"
+                >
+                  <m3e-icon name="tune" />
+                </m3e-icon-button>
+                <m3e-tooltip
+                  v-if="profile.is_subscribed"
+                  for="profile-notif-settings-btn"
+                  position="below"
+                >
+                  Notification preferences
+                </m3e-tooltip>
+              </template>
+
+              <m3e-button v-else variant="filled" @click="goToLogin">
+                <m3e-icon slot="icon" name="notifications" />
+                Sign in to subscribe
+              </m3e-button>
             </div>
           </div>
 
-          <div class="profile-actions">
-            <m3e-button
-              v-if="profile.is_self"
-              variant="tonal"
-              @click="copyProfileLink"
-            >
-              <m3e-icon slot="icon" name="share" />
-              Copy profile link
-            </m3e-button>
-
-            <template v-else-if="authStore.isAuthenticated">
-              <SubscriptionControl
-                default-scope="races"
-                :display-name="displayName"
-                :is-subscribed="profile.is_subscribed"
-                :subscribe-practice="profile.subscribe_practice"
-                :subscribe-races="profile.subscribe_races"
-                :username="profile.username"
-                @updated="handleSubscriptionUpdated"
-              />
-
-              <m3e-icon-button
-                v-if="profile.is_subscribed"
-                id="profile-notif-settings-btn"
-                aria-label="Notification preferences"
-                @click="goToSubscriptions"
-              >
-                <m3e-icon name="tune" />
-              </m3e-icon-button>
-              <m3e-tooltip
-                v-if="profile.is_subscribed"
-                for="profile-notif-settings-btn"
-                position="below"
-              >
-                Notification preferences
-              </m3e-tooltip>
-            </template>
-
-            <m3e-button v-else variant="filled" @click="goToLogin">
-              <m3e-icon slot="icon" name="notifications" />
-              Sign in to subscribe
-            </m3e-button>
-          </div>
+          <router-link
+            v-if="activeSession && activeSessionRoute"
+            class="active-session-link"
+            :to="activeSessionRoute"
+          >
+            <m3e-icon name="directions_run" />
+            <span class="active-session-text">
+              <span class="active-session-badge">Live now</span>
+              <span class="active-session-name">{{ activeSession.name }}</span>
+            </span>
+            <span class="active-session-cta">
+              Watch live
+              <m3e-icon name="arrow_forward" />
+            </span>
+          </router-link>
         </div>
       </m3e-card>
 
@@ -124,12 +152,14 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { SubscriptionControlState } from '@/components/SubscriptionControl.vue'
 import SubscriptionControl from '@/components/SubscriptionControl.vue'
+import UserAvatar from '@/components/UserAvatar.vue'
 import { raceService } from '@/services/race'
 import { userService } from '@/services/user'
 import { useAuthStore } from '@/stores/auth'
 import { formatScheduledStart, getRaceRoute } from '@/utils/race'
 import {
   formatUsernameForUrl,
+  getActiveSessionFromProfile,
   getUserDisplayName,
   getUserInitials,
 } from '@/utils/user'
@@ -153,6 +183,25 @@ const initials = computed(() => getUserInitials(profile.value))
 const subscriberCountLabel = computed(() => {
   const count = profile.value?.subscriber_count ?? 0
   return count === 1 ? '1 subscriber' : `${count} subscribers`
+})
+
+const activeSession = computed(() => getActiveSessionFromProfile(profile.value))
+
+const activeSessionRoute = computed(() => {
+  if (!activeSession.value) return null
+  return getRaceRoute(
+    {
+      uid: activeSession.value.uid,
+      slug: activeSession.value.slug,
+      username: profile.value?.username,
+    },
+    profile.value?.username,
+  )
+})
+
+const activeSessionAvatarLabel = computed(() => {
+  if (!activeSession.value) return undefined
+  return `Live now: ${activeSession.value.name}`
 })
 
 async function loadProfile(username: string): Promise<void> {
@@ -292,6 +341,12 @@ function formatRaceMeta(race: Race): string {
   gap: 1rem;
 }
 
+.profile-header-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
 .profile-header {
   display: flex;
   flex-wrap: wrap;
@@ -307,11 +362,69 @@ function formatRaceMeta(race: Race): string {
   min-width: 0;
 }
 
-.profile-avatar {
-  --m3e-avatar-size: 3.25rem;
-  --m3e-avatar-color: var(--md-sys-color-primary-container);
-  --m3e-avatar-label-color: var(--md-sys-color-on-primary-container);
+.active-session-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--md-sys-shape-corner-medium);
+  background-color: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
+  text-decoration: none;
+  transition: background-color var(--md-sys-motion-duration-short3)
+    var(--md-sys-motion-easing-standard);
+}
+
+.active-session-link:hover {
+  background-color: color-mix(
+    in srgb,
+    var(--md-sys-color-primary-container) 92%,
+    var(--md-sys-color-on-primary-container)
+  );
+}
+
+.active-session-link:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary);
+  outline-offset: 2px;
+}
+
+.active-session-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.375rem;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.active-session-badge {
+  font-size: var(--md-sys-typescale-label-medium-font-size);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.active-session-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.active-session-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
   flex: none;
+  font-size: var(--md-sys-typescale-label-large-font-size);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .active-session-link {
+    transition: none;
+  }
 }
 
 .profile-identity-text {

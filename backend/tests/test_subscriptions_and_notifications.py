@@ -250,6 +250,7 @@ async def test_public_user_profile_privacy_and_subscription_state(monkeypatch):
             )
         ),
     )
+    monkeypatch.setattr(crud_race, "get_active_session_for_user", AsyncMock(return_value=race))
     monkeypatch.setattr(crud_race, "list_public_races_for_user", AsyncMock(return_value=[race]))
 
     fake_db = AsyncMock()
@@ -266,8 +267,40 @@ async def test_public_user_profile_privacy_and_subscription_state(monkeypatch):
         assert anon_data["is_self"] is False
         assert "email" not in anon_data
         assert "pending_email" not in anon_data
+        assert anon_data["active_session"]["slug"] == race.slug
+        assert anon_data["active_session"]["session_type"] == "race"
         assert len(anon_data["races"]) == 1
         assert anon_data["races"][0]["user_display_name"] == "Alice <Runner>"
+
+        # Active practice session is surfaced on active_session even when races list is empty
+        active_practice = _make_race(
+            user=target,
+            slug="practice-session",
+            name="Morning Intervals",
+            session_type=RaceSessionType.PRACTICE.value,
+            status=RaceStatus.ACTIVE.value,
+        )
+        monkeypatch.setattr(
+            crud_race,
+            "get_active_session_for_user",
+            AsyncMock(return_value=active_practice),
+        )
+        monkeypatch.setattr(crud_race, "list_public_races_for_user", AsyncMock(return_value=[]))
+        practice_resp = await client.get("/api/user/alice_runner")
+        assert practice_resp.status_code == 200
+        practice_data = practice_resp.json()
+        assert practice_data["races"] == []
+        assert practice_data["active_session"]["slug"] == "practice-session"
+        assert practice_data["active_session"]["name"] == "Morning Intervals"
+        assert practice_data["active_session"]["session_type"] == "practice"
+
+        # When no session is active, active_session is null
+        monkeypatch.setattr(crud_race, "get_active_session_for_user", AsyncMock(return_value=None))
+        idle_resp = await client.get("/api/user/alice_runner")
+        assert idle_resp.status_code == 200
+        assert idle_resp.json()["active_session"] is None
+
+        monkeypatch.setattr(crud_race, "list_public_races_for_user", AsyncMock(return_value=[race]))
 
         app.dependency_overrides[get_optional_current_user] = lambda: viewer
         auth_resp = await client.get("/api/user/alice_runner")
@@ -982,3 +1015,67 @@ async def test_maintenance_delete_expired_practice_sessions_cleans_files_and_ws(
     assert deleted == [expired_uid]
     close_race_mock.assert_awaited_once_with(str(expired_uid), code=4004)
     assert not audio_file.exists()
+
+
+async def test_active_session_queries_include_practice_and_keep_next_scheduled_races_only():
+    from sqlalchemy.dialects import postgresql
+
+    user = _make_user(username="alice")
+    active_practice = _make_race(
+        user=user,
+        slug="practice-session",
+        name="Track Practice",
+        session_type=RaceSessionType.PRACTICE.value,
+        status=RaceStatus.ACTIVE.value,
+    )
+    upcoming_race = _make_race(
+        user=user,
+        slug="sunday-10k",
+        name="Sunday 10K",
+        session_type=RaceSessionType.RACE.value,
+        status=RaceStatus.INACTIVE.value,
+        scheduled_start_at=datetime.now(UTC) + timedelta(days=2),
+    )
+
+    captured_sql: list[str] = []
+
+    class _DummyScalars:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def first(self):
+            return self._rows[0] if self._rows else None
+
+        def all(self):
+            return self._rows
+
+    class _DummyResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def scalars(self):
+            return _DummyScalars(self._rows)
+
+    responses = [[active_practice], [active_practice, upcoming_race]]
+
+    async def fake_execute(stmt):
+        captured_sql.append(str(stmt.compile(dialect=postgresql.dialect())))
+        return _DummyResult(responses.pop(0))
+
+    fake_db = AsyncMock()
+    fake_db.execute = fake_execute
+
+    active = await crud_race.get_active_session_for_user(fake_db, user.uid)
+    assert active is active_practice
+    active_where = captured_sql[0].split("WHERE", 1)[1].split("ORDER BY", 1)[0]
+    assert "races.status =" in active_where
+    assert "races.session_type =" not in active_where
+
+    live_by_user, next_by_user = await crud_user._load_race_highlights_by_user(
+        fake_db,
+        [user.uid],
+    )
+    assert live_by_user[user.uid] is active_practice
+    assert next_by_user[user.uid] is upcoming_race
+    highlights_where = captured_sql[1].split("WHERE", 1)[1].split("ORDER BY", 1)[0]
+    assert "races.status =" in highlights_where
