@@ -2,7 +2,10 @@
   <main class="login-page">
     <m3e-card class="login-card">
       <div slot="header" class="login-header">
-        <m3e-heading level="1" size="small" variant="headline">Track &amp; Cheer</m3e-heading>
+        <div class="brand-row">
+          <BrandMark :size="28" />
+          <m3e-heading level="1" size="medium" variant="headline">Track &amp; Cheer</m3e-heading>
+        </div>
         <p class="subtitle">Sign in to your account</p>
       </div>
 
@@ -87,6 +90,7 @@
 import type { RouteLocationRaw } from 'vue-router'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import BrandMark from '@/components/BrandMark.vue'
 import { ApiError } from '@/services/api'
 import { authService } from '@/services/auth'
 import { useAuthStore } from '@/stores/auth'
@@ -184,8 +188,14 @@ async function handleResendVerification(): Promise<void> {
 .login-header {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.5rem;
   margin-bottom: 1rem;
+}
+
+.brand-row {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
 }
 
 .subtitle {

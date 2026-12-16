@@ -111,6 +111,17 @@ export function getNotificationPermission(): PushPermissionState {
   return Notification.permission
 }
 
+export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !window.isSecureContext) {
+    return null
+  }
+  try {
+    return await navigator.serviceWorker.register('/sw.js', { scope: '/' })
+  } catch {
+    return null
+  }
+}
+
 export async function getCurrentBrowserPushSubscription(): Promise<PushSubscription | null> {
   if (!isWebPushSupported()) return null
   try {

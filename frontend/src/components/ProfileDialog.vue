@@ -8,7 +8,7 @@
   >
     <span slot="header" class="dialog-title">
       <m3e-icon class="dialog-title-icon" name="account_circle" optical-size="36" />
-      Account Settings
+      <span>Account Settings</span>
     </span>
 
     <div class="dialog-body">

@@ -14,9 +14,13 @@
       </m3e-icon-button>
 
       <router-link v-if="isAuthenticated" slot="title" class="brand-link" to="/">
-        Track &amp; Cheer
+        <BrandMark :size="24" />
+        <span>Track &amp; Cheer</span>
       </router-link>
-      <span v-else slot="title">Track &amp; Cheer</span>
+      <span v-else slot="title" class="brand-title">
+        <BrandMark :size="24" />
+        <span>Track &amp; Cheer</span>
+      </span>
 
       <div slot="trailing" class="app-bar-actions">
         <template v-if="isAuthenticated">
@@ -135,6 +139,7 @@
 import type { M3eDrawerContainerElement } from '@m3e/web/drawer-container'
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, readonly, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import BrandMark from '@/components/BrandMark.vue'
 import ProfileDialog from '@/components/ProfileDialog.vue'
 import { END_DRAWER_KEY } from '@/composables/useEndDrawer'
 import { useAuthStore } from '@/stores/auth'
@@ -313,6 +318,14 @@ function closeDrawerIfOverlay(): void {
 .app-bar {
   --m3e-app-bar-container-color: var(--md-sys-color-surface-container-low);
   --m3e-app-bar-container-color-on-scroll: var(--md-sys-color-surface-container-low);
+}
+
+.brand-link,
+.brand-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: fit-content;
 }
 
 .brand-link {

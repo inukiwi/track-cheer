@@ -12,7 +12,7 @@
         :name="mode === 'create' ? 'add_circle' : 'edit'"
         optical-size="36"
       />
-      {{ mode === 'create' ? 'Create Race' : 'Edit Race' }}
+      <span>{{ mode === 'create' ? 'Create Race' : 'Edit Race' }}</span>
     </span>
 
     <div class="dialog-body">

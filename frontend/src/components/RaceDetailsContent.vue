@@ -275,6 +275,12 @@ function formatMilestoneSubtitle(milestone: RaceMilestone): string {
   gap: 0.625rem;
 }
 
+.card-section m3e-heading {
+  font-family: 'Roboto Variable', system-ui, sans-serif;
+  text-box-trim: none;
+  text-box-edge: auto;
+}
+
 .card-section-header {
   display: flex;
   align-items: center;

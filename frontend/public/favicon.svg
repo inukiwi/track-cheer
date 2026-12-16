@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="tc-bg" x1="48" y1="32" x2="464" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B794C" />
+      <stop offset="52%" stop-color="#326941" />
+      <stop offset="100%" stop-color="#244E30" />
+    </linearGradient>
+    <linearGradient id="tc-highlight" x1="16" y1="16" x2="256" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.10" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+
+  <!-- Material 3 squircle container -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#tc-bg)" />
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#tc-highlight)" />
+
+  <!-- Minimalist megaphone + cheer soundwaves, tilted dynamically upward-right -->
+  <g transform="translate(264 256) rotate(-18) translate(-250 -248)">
+    <!-- Megaphone silhouette -->
+    <g fill="#FFFFFF">
+      <path
+        d="M 108 232 Q 108 214 126 214 L 266 160 Q 286 153 286 174 L 286 314 Q 286 335 266 328 L 126 274 Q 108 274 108 256 Z"
+      />
+      <!-- Ergonomic grip handle -->
+      <path
+        d="M 150 274 L 184 286 L 166 346 A 17 17 0 0 1 134 336 Z"
+      />
+    </g>
+
+    <!-- Cheer soundwave arcs -->
+    <path
+      d="M 322 206 A 54 54 0 0 1 322 282"
+      stroke="#D4F7DC"
+      stroke-width="24"
+      stroke-linecap="round"
+    />
+    <path
+      d="M 354 176 A 96 96 0 0 1 354 312"
+      stroke="#9CE3AD"
+      stroke-width="24"
+      stroke-linecap="round"
+    />
+  </g>
+</svg>

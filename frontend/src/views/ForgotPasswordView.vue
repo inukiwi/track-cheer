@@ -2,7 +2,10 @@
   <main class="auth-page">
     <m3e-card class="auth-card">
       <div slot="header" class="auth-header">
-        <m3e-heading level="1" size="small" variant="headline">Track &amp; Cheer</m3e-heading>
+        <div class="brand-row">
+          <BrandMark :size="28" />
+          <m3e-heading level="1" size="medium" variant="headline">Track &amp; Cheer</m3e-heading>
+        </div>
         <p class="subtitle">Reset your password</p>
       </div>
 
@@ -106,6 +109,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import BrandMark from '@/components/BrandMark.vue'
 import { authService } from '@/services/auth'
 import { useConfigStore } from '@/stores/config'
 
@@ -179,8 +183,14 @@ async function goToLogin(): Promise<void> {
 .auth-header {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.5rem;
   margin-bottom: 1rem;
+}
+
+.brand-row {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
 }
 
 .subtitle {

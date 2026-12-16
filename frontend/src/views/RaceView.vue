@@ -655,7 +655,7 @@ function formatStatus(status: RaceStatus, hasStarted: boolean): string {
 .kpi-card-content {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.375rem;
 }
 
 .kpi-label {
@@ -668,6 +668,8 @@ function formatStatus(status: RaceStatus, hasStarted: boolean): string {
 
 .kpi-value {
   font-family: 'Bebas Neue', 'Roboto Variable', system-ui, sans-serif;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
   font-size: 1.75rem;
   line-height: 1.1;
   letter-spacing: 0.02em;

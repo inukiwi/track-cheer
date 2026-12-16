@@ -8,7 +8,7 @@
   >
     <span slot="header" class="dialog-title">
       <m3e-icon class="dialog-title-icon" name="campaign" optical-size="36" />
-      Send a Cheer
+      <span>Send a Cheer</span>
     </span>
 
     <div class="dialog-body">

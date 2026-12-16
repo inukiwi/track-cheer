@@ -8,7 +8,7 @@
   >
     <span slot="header" class="dialog-title">
       <m3e-icon class="dialog-title-icon" name="delete" optical-size="36" />
-      Delete race?
+      <span>Delete race?</span>
     </span>
 
     <div class="dialog-body">

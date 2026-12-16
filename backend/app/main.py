@@ -160,6 +160,12 @@ async def serve_spa(full_path: str):
     if candidate.is_relative_to(_STATIC_ROOT) and candidate.is_file():
         if full_path == "sw.js":
             return FileResponse(candidate, headers={"Cache-Control": "no-cache"})
+        if full_path == "manifest.json":
+            return FileResponse(
+                candidate,
+                media_type="application/manifest+json",
+                headers={"Cache-Control": "no-cache"},
+            )
         return FileResponse(candidate)
 
     index_file = _STATIC_ROOT / "index.html"

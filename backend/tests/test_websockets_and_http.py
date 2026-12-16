@@ -112,6 +112,40 @@ async def test_http_security_headers_docs_hidden_and_spa_routing(tmp_path: Path,
     assert "SPA" in spa.text
 
 
+async def test_static_manifest_sw_and_icons_served_directly(tmp_path: Path, monkeypatch):
+    static_root = tmp_path / "static"
+    icons_dir = static_root / "icons"
+    icons_dir.mkdir(parents=True)
+    (static_root / "index.html").write_text("<html>SPA</html>", encoding="utf-8")
+    (static_root / "manifest.json").write_text('{"name": "Track & Cheer"}', encoding="utf-8")
+    (static_root / "sw.js").write_text("// sw", encoding="utf-8")
+    (static_root / "favicon.ico").write_bytes(b"ICO_BYTES")
+    (icons_dir / "icon-192.png").write_bytes(b"PNG_BYTES")
+
+    monkeypatch.setattr("app.main._STATIC_ROOT", static_root.resolve())
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        manifest_resp = await client.get("/manifest.json")
+        sw_resp = await client.get("/sw.js")
+        ico_resp = await client.get("/favicon.ico")
+        icon_resp = await client.get("/icons/icon-192.png")
+
+    assert manifest_resp.status_code == 200
+    assert manifest_resp.headers["content-type"].startswith("application/manifest+json")
+    assert manifest_resp.headers["cache-control"] == "no-cache"
+    assert manifest_resp.json() == {"name": "Track & Cheer"}
+
+    assert sw_resp.status_code == 200
+    assert sw_resp.headers["cache-control"] == "no-cache"
+    assert sw_resp.text == "// sw"
+
+    assert ico_resp.status_code == 200
+    assert ico_resp.content == b"ICO_BYTES"
+
+    assert icon_resp.status_code == 200
+    assert icon_resp.content == b"PNG_BYTES"
+
+
 async def test_readiness_endpoint_ok_and_degraded(monkeypatch):
     class _OkSession:
         async def __aenter__(self):

@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="tc-bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B794C" />
+      <stop offset="52%" stop-color="#326941" />
+      <stop offset="100%" stop-color="#244E30" />
+    </linearGradient>
+    <linearGradient id="tc-highlight" x1="0" y1="0" x2="256" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.10" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+
+  <!-- Full-bleed background for OS maskable crops and opaque Apple touch icon -->
+  <rect x="0" y="0" width="512" height="512" fill="url(#tc-bg)" />
+  <rect x="0" y="0" width="512" height="512" fill="url(#tc-highlight)" />
+
+  <!-- Foreground scaled safely inside the 80% W3C/Android safe circle -->
+  <g transform="translate(263 256) scale(0.94) rotate(-18) translate(-250 -248)">
+    <g fill="#FFFFFF">
+      <path
+        d="M 108 232 Q 108 214 126 214 L 266 160 Q 286 153 286 174 L 286 314 Q 286 335 266 328 L 126 274 Q 108 274 108 256 Z"
+      />
+      <path
+        d="M 150 274 L 184 286 L 166 346 A 17 17 0 0 1 134 336 Z"
+      />
+    </g>
+
+    <path
+      d="M 322 206 A 54 54 0 0 1 322 282"
+      stroke="#D4F7DC"
+      stroke-width="24"
+      stroke-linecap="round"
+    />
+    <path
+      d="M 354 176 A 96 96 0 0 1 354 312"
+      stroke="#9CE3AD"
+      stroke-width="24"
+      stroke-linecap="round"
+    />
+  </g>
+</svg>

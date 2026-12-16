@@ -1,5 +1,4 @@
 import '@fontsource-variable/roboto'
-import '@fontsource/bebas-neue'
 import 'material-symbols/outlined.css'
 
 import '@m3e/web/theme'
