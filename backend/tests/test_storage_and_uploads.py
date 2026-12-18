@@ -84,12 +84,12 @@ async def test_post_audio_cheer_validates_defaults_to_supporter_and_cleans_up(mo
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         bad_resp = await client.post(
-            f"/api/races/{race_uid}/cheers/audio",
+            f"/api/race/{race_uid}/cheers/audio",
             files={"file": ("evil.exe", b"MZ-not-audio", "application/octet-stream")},
             data={"sender_name": "Fan"},
         )
         wav_resp = await client.post(
-            f"/api/races/{race_uid}/cheers/audio",
+            f"/api/race/{race_uid}/cheers/audio",
             files={"file": ("cheer.wav", make_wav_bytes(1.0), "audio/wav")},
             data={"sender_name": "Fan"},
         )
@@ -103,7 +103,7 @@ async def test_post_audio_cheer_validates_defaults_to_supporter_and_cleans_up(mo
     monkeypatch.setattr(settings, "cheer_audio_max_file_size_bytes", 1024)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         big_resp = await client.post(
-            f"/api/races/{race_uid}/cheers/audio",
+            f"/api/race/{race_uid}/cheers/audio",
             files={"file": ("cheer.opus", b"0" * 2048, "audio/ogg")},
         )
     assert big_resp.status_code == 413
@@ -114,7 +114,7 @@ async def test_post_audio_cheer_validates_defaults_to_supporter_and_cleans_up(mo
     with pytest.raises(RuntimeError):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             await client.post(
-                f"/api/races/{race_uid}/cheers/audio",
+                f"/api/race/{race_uid}/cheers/audio",
                 files={"file": ("cheer.opus", opus_bytes, "audio/ogg")},
                 data={"sender_name": "Fan"},
             )
@@ -133,12 +133,13 @@ async def test_post_audio_cheer_validates_defaults_to_supporter_and_cleans_up(mo
     monkeypatch.setattr(crud_cheer, "create_cheer", fake_create_cheer)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         ok_resp = await client.post(
-            f"/api/races/{race_uid}/cheers/audio",
+            f"/api/race/{race_uid}/cheers/audio",
             files={"file": ("cheer.ogg", opus_bytes, "audio/ogg")},
             data={"sender_name": "   "},
         )
     assert ok_resp.status_code == 201
     assert ok_resp.json()["sender_name"] == "Supporter"
+    assert ok_resp.json()["audio_url"] == f"/api/race/{race_uid}/cheers/audio/{ok_resp.json()['id']}"
     saved_files = list(get_cheer_audio_dir().iterdir())
     assert len(saved_files) == 1
     assert saved_files[0].suffix == ".opus"
@@ -171,14 +172,14 @@ async def test_download_audio_cheer_enforces_ownership_and_streams(monkeypatch):
         uid=other_uid, username="Other", email="o@example.com", hashed_password="x", is_active=True
     )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        forbidden = await client.get(f"/api/races/{race_uid}/cheers/audio/{cheer_id}")
+        forbidden = await client.get(f"/api/race/{race_uid}/cheers/audio/{cheer_id}")
     assert forbidden.status_code == 403
 
     app.dependency_overrides[get_current_user] = lambda: User(
         uid=owner_uid, username="Owner", email="owner@example.com", hashed_password="x", is_active=True
     )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        allowed = await client.get(f"/api/races/{race_uid}/cheers/audio/{cheer_id}")
+        allowed = await client.get(f"/api/race/{race_uid}/cheers/audio/{cheer_id}")
     assert allowed.status_code == 200
     assert allowed.headers["content-type"].startswith("audio/ogg")
 

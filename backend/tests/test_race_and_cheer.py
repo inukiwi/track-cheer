@@ -470,9 +470,9 @@ async def test_live_and_sync_and_cheer_ack_endpoints(monkeypatch):
             f"/api/race/{race_uid}/telemetry/sync",
             params={"client_session_id": "watch-1"},
         )
-        cheers_resp = await client.get(f"/api/races/{race_uid}/cheers/")
+        cheers_resp = await client.get(f"/api/race/{race_uid}/cheers/")
         ack_resp = await client.post(
-            f"/api/races/{race_uid}/cheers/ack",
+            f"/api/race/{race_uid}/cheers/ack",
             json={"cheer_ids": [str(cheer_id)]},
         )
 

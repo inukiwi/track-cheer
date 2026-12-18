@@ -2,7 +2,7 @@ import type { CheerMessageResponse, CheerTextCreate } from '@/types/cheer'
 import { handleResponse } from '@/services/api'
 import { DEFAULT_SENDER_NAME } from '@/types/cheer'
 
-const BASE_URL = '/api/races'
+const BASE_URL = '/api/race'
 
 export const cheerService = {
   async sendTextCheer(

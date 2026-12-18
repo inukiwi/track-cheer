@@ -60,5 +60,5 @@ class CheerMessage(Base):
     def audio_url(self) -> str | None:
         """Relative URL to stream the audio cheer, if an audio file exists."""
         if self.filename:
-            return f"/api/races/{self.race_uid}/cheers/audio/{self.id}"
+            return f"/api/race/{self.race_uid}/cheers/audio/{self.id}"
         return None

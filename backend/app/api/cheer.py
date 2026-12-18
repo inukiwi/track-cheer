@@ -24,7 +24,7 @@ from app.schemas.cheer import CheerAckRequest, CheerAckResponse, CheerResponse, 
 
 logger = logging.getLogger("track_cheer.cheer")
 
-router = APIRouter(prefix="/races/{race_uid}/cheers", tags=["Cheers"])
+router = APIRouter(prefix="/race/{race_uid}/cheers", tags=["Cheers"])
 
 cheer_rate_limit = Depends(
     require_rate_limit("cheer", "rate_limit_cheer_requests", "rate_limit_cheer_window_seconds")
