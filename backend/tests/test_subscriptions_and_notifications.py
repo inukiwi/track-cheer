@@ -1079,3 +1079,42 @@ async def test_active_session_queries_include_practice_and_keep_next_scheduled_r
     assert next_by_user[user.uid] is upcoming_race
     highlights_where = captured_sql[1].split("WHERE", 1)[1].split("ORDER BY", 1)[0]
     assert "races.status =" in highlights_where
+
+
+async def test_crud_delete_expired_practice_sessions_queries_cheer_filename():
+    from sqlalchemy.dialects import postgresql
+
+    expired_uid = uuid.uuid4()
+    captured_sql: list[str] = []
+
+    class _DummyScalars:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def all(self):
+            return self._rows
+
+    class _DummyResult:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def scalars(self):
+            return _DummyScalars(self._rows)
+
+    responses = [[expired_uid], ["cheer-1.ogg", None], [expired_uid]]
+
+    async def fake_execute(stmt):
+        captured_sql.append(str(stmt.compile(dialect=postgresql.dialect())))
+        return _DummyResult(responses.pop(0))
+
+    fake_db = AsyncMock()
+    fake_db.execute = fake_execute
+
+    deleted_uids, audio_filenames = await crud_race.delete_expired_practice_sessions(
+        fake_db,
+        retention_hours=24,
+    )
+    assert deleted_uids == [expired_uid]
+    assert audio_filenames == ["cheer-1.ogg"]
+    assert "cheer_messages.filename" in captured_sql[1]
+    fake_db.commit.assert_awaited_once()

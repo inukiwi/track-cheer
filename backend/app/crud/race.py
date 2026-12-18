@@ -744,9 +744,9 @@ async def delete_expired_practice_sessions(
     if not expired_uids:
         return [], []
 
-    audio_stmt = select(CheerMessage.audio_filename).where(
+    audio_stmt = select(CheerMessage.filename).where(
         CheerMessage.race_uid.in_(expired_uids),
-        CheerMessage.audio_filename.is_not(None),
+        CheerMessage.filename.is_not(None),
     )
     audio_filenames = [name for name in (await db.execute(audio_stmt)).scalars().all() if name]
 
