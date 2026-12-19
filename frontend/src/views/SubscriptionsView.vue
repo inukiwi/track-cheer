@@ -289,6 +289,7 @@ import UserAvatar from '@/components/UserAvatar.vue'
 import { userService } from '@/services/user'
 import { useAuthStore } from '@/stores/auth'
 import { useConfigStore } from '@/stores/config'
+import { usePushPromptStore } from '@/stores/pushPrompt'
 import { formatScheduledStart, getRaceRoute } from '@/utils/race'
 import {
   getUserDisplayName,
@@ -300,6 +301,7 @@ import {
   formatPushDeviceLabel,
   getCurrentBrowserPushSubscription,
   getNotificationPermission,
+  isEndpointRegistered,
   isWebPushSupported,
   subscribeBrowserToPush,
   unsubscribeBrowserFromPush,
@@ -310,6 +312,7 @@ type BooleanPrefKey = keyof NotificationPreferencesUpdate
 const router = useRouter()
 const authStore = useAuthStore()
 const configStore = useConfigStore()
+const pushPromptStore = usePushPromptStore()
 
 const loading = ref(true)
 const errorMessage = ref('')
@@ -346,10 +349,10 @@ const deliveryWarningMessage = computed(() => {
   }
   if (!hasChannel) {
     if (webpushAvailable.value && preferences.value.notify_web_push && pushDevices.value.length === 0) {
-      return 'Enable Web Push on this browser (or enable Email notifications) to receive alerts.'
+      return 'Enable push notifications on this browser (or enable Email notifications) to receive alerts.'
     }
     if (emailAvailable.value || webpushAvailable.value) {
-      return 'Enable Email or Web Push above to receive notifications for your subscribed users.'
+      return 'Enable Email or push notifications above to receive notifications for your subscribed users.'
     }
   }
   return ''
@@ -373,8 +376,17 @@ async function loadAll(): Promise<void> {
     preferences.value = prefs
     subscriptions.value = subs
     pushDevices.value = devices
-    currentBrowserEndpoint.value = browserSub?.endpoint ?? null
+    const registeredEndpoints = devices.map((device) => device.endpoint)
+    currentBrowserEndpoint.value = isEndpointRegistered(browserSub?.endpoint, registeredEndpoints)
+      ? browserSub!.endpoint
+      : null
     notificationPermission.value = getNotificationPermission()
+    pushPromptStore.syncFromSubscriptionsView({
+      notifyWebPush: prefs.notify_web_push,
+      hasSubscriptions: subs.length > 0,
+      registeredEndpoints,
+      currentBrowserEndpoint: currentBrowserEndpoint.value,
+    })
   } catch (err) {
     errorMessage.value =
       err instanceof Error ? err.message : 'Unable to load subscriptions and preferences'
@@ -409,7 +421,7 @@ async function handleTogglePreference(key: BooleanPrefKey, event: Event): Promis
   }
 }
 
-async function registerCurrentBrowserPush(): Promise<boolean> {
+async function registerCurrentBrowserPush(): Promise<string> {
   const vapidKey = configStore.vapidPublicKey
   if (!vapidKey) {
     throw new Error('Server Web Push key is not configured')
@@ -425,7 +437,7 @@ async function registerCurrentBrowserPush(): Promise<boolean> {
     saved,
     ...pushDevices.value.filter((device) => device.uid !== saved.uid && device.endpoint !== saved.endpoint),
   ]
-  return true
+  return saved.endpoint
 }
 
 async function handleToggleWebPush(event: Event): Promise<void> {
@@ -439,13 +451,22 @@ async function handleToggleWebPush(event: Event): Promise<void> {
 
   savingPreference.value = true
   try {
+    let registeredEndpoint: string | null = null
     if (nextValue && !currentBrowserEndpoint.value && pushSupported && notificationPermission.value !== 'denied') {
       pushActionBusy.value = true
-      await registerCurrentBrowserPush()
+      registeredEndpoint = await registerCurrentBrowserPush()
     }
     preferences.value = await userService.updateNotificationPreferences({
       notify_web_push: nextValue,
     })
+    if (registeredEndpoint) {
+      pushPromptStore.markEnabledFromSettings(
+        registeredEndpoint,
+        preferences.value.notify_web_push,
+      )
+    } else {
+      pushPromptStore.syncNotifyWebPush(preferences.value.notify_web_push)
+    }
   } catch (err) {
     notificationPermission.value = getNotificationPermission()
     if (preferences.value) {
@@ -466,7 +487,7 @@ async function enablePushOnThisBrowser(): Promise<void> {
   if (pushActionBusy.value) return
   pushActionBusy.value = true
   try {
-    await registerCurrentBrowserPush()
+    const savedEndpoint = await registerCurrentBrowserPush()
     if (preferences.value && !preferences.value.notify_web_push) {
       preferences.value = await userService.updateNotificationPreferences({
         notify_web_push: true,
@@ -477,11 +498,15 @@ async function enablePushOnThisBrowser(): Promise<void> {
         push_subscription_count: pushDevices.value.length,
       }
     }
-    M3eSnackbar.open('Web Push enabled on this browser', { duration: 3500 })
+    pushPromptStore.markEnabledFromSettings(
+      savedEndpoint,
+      preferences.value?.notify_web_push ?? true,
+    )
+    M3eSnackbar.open('Push notifications enabled on this browser', { duration: 3500 })
   } catch (err) {
     notificationPermission.value = getNotificationPermission()
     M3eSnackbar.open(
-      err instanceof Error ? err.message : 'Unable to enable Web Push on this browser',
+      err instanceof Error ? err.message : 'Unable to enable push notifications on this browser',
       { duration: 4500 },
     )
   } finally {
@@ -505,6 +530,7 @@ async function disablePushOnThisBrowser(): Promise<void> {
         push_subscription_count: pushDevices.value.length,
       }
     }
+    pushPromptStore.markDisabledOnCurrentBrowser(endpoint)
     M3eSnackbar.open('Web Push removed from this browser', { duration: 3500 })
   } catch (err) {
     M3eSnackbar.open(
@@ -519,8 +545,9 @@ async function disablePushOnThisBrowser(): Promise<void> {
 async function removePushDevice(device: PushSubscriptionRecord): Promise<void> {
   if (pushActionBusy.value) return
   pushActionBusy.value = true
+  const prevCurrentEndpoint = currentBrowserEndpoint.value
   try {
-    if (device.endpoint === currentBrowserEndpoint.value) {
+    if (device.endpoint === prevCurrentEndpoint) {
       await unsubscribeBrowserFromPush().catch(() => null)
       currentBrowserEndpoint.value = null
     }
@@ -531,6 +558,11 @@ async function removePushDevice(device: PushSubscriptionRecord): Promise<void> {
         ...preferences.value,
         push_subscription_count: pushDevices.value.length,
       }
+    }
+    if (device.endpoint === prevCurrentEndpoint) {
+      pushPromptStore.markDisabledOnCurrentBrowser(device.endpoint)
+    } else {
+      pushPromptStore.syncRegisteredEndpoints(pushDevices.value.map((item) => item.endpoint))
     }
     M3eSnackbar.open('Browser removed', { duration: 3000 })
   } catch (err) {
@@ -591,6 +623,7 @@ async function handleUnsubscribe(sub: UserSubscription): Promise<void> {
   try {
     await userService.unsubscribeFromUser(sub.username)
     subscriptions.value = subscriptions.value.filter((item) => item.user_uid !== sub.user_uid)
+    pushPromptStore.syncHasSubscriptions(subscriptions.value.length > 0)
     M3eSnackbar.open(`Unsubscribed from ${getUserDisplayName(sub)}`, 'Undo', {
       duration: 4500,
       actionCallback: () => {
@@ -617,6 +650,7 @@ async function undoUnsubscribe(
       restored,
       ...subscriptions.value.filter((item) => item.user_uid !== restored.user_uid),
     ]
+    pushPromptStore.syncHasSubscriptions(subscriptions.value.length > 0)
   } catch {
     // Ignore undo failure
   }

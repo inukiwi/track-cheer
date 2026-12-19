@@ -242,7 +242,7 @@
           Replacing the existing VAPID key pair will invalidate
           <strong>{{ pushSubscriptionCount }}</strong>
           registered browser push subscription(s) and remove them from the database. Users will need
-          to re-enable Web Push on their browsers.
+          to re-enable push notifications on their browsers.
         </p>
       </div>
 

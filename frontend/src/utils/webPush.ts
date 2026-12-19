@@ -1,5 +1,28 @@
 export type PushPermissionState = NotificationPermission | 'unsupported'
 
+export const PUSH_PROMPT_DISMISSED_KEY_PREFIX = 'track_cheer_webpush_prompt_dismissed_'
+
+export interface StorageLike {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+  removeItem(key: string): void
+}
+
+export interface PushPromptEligibilityInput {
+  authenticated: boolean
+  webpushAvailable: boolean
+  pushSupported: boolean
+  permission: PushPermissionState
+  currentBrowserRegistered: boolean
+  dismissed: boolean
+}
+
+export interface PushBannerEligibilityInput extends PushPromptEligibilityInput {
+  notifyWebPush: boolean
+  hasSubscriptions: boolean
+  promptedAfterSubscribe?: boolean
+}
+
 export interface PushSubscriptionPayload {
   endpoint: string
   keys: {
@@ -194,4 +217,79 @@ export async function unsubscribeBrowserFromPush(): Promise<string | null> {
   const { endpoint } = subscription
   await subscription.unsubscribe()
   return endpoint
+}
+
+export function getPushPromptDismissedKey(userUid: string): string {
+  return `${PUSH_PROMPT_DISMISSED_KEY_PREFIX}${userUid}`
+}
+
+function resolveDefaultStorage(): StorageLike | null {
+  try {
+    return typeof globalThis !== 'undefined' && 'localStorage' in globalThis
+      ? globalThis.localStorage
+      : null
+  } catch {
+    return null
+  }
+}
+
+export function isPushPromptDismissed(
+  userUid: string | null | undefined,
+  storage?: StorageLike | null,
+): boolean {
+  if (!userUid) return false
+  const resolved = storage === undefined ? resolveDefaultStorage() : storage
+  if (!resolved) return false
+  try {
+    return resolved.getItem(getPushPromptDismissedKey(userUid)) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function setPushPromptDismissed(
+  userUid: string | null | undefined,
+  dismissed: boolean,
+  storage?: StorageLike | null,
+): void {
+  if (!userUid) return
+  const resolved = storage === undefined ? resolveDefaultStorage() : storage
+  if (!resolved) return
+  try {
+    const key = getPushPromptDismissedKey(userUid)
+    if (dismissed) {
+      resolved.setItem(key, '1')
+    } else {
+      resolved.removeItem(key)
+    }
+  } catch {
+    // Ignore storage quota/access errors
+  }
+}
+
+export function isEndpointRegistered(
+  browserEndpoint: string | null | undefined,
+  registeredEndpoints: readonly string[],
+): boolean {
+  return Boolean(browserEndpoint) && registeredEndpoints.includes(browserEndpoint!)
+}
+
+export function canPromptToEnablePush(input: PushPromptEligibilityInput): boolean {
+  return (
+    input.authenticated &&
+    input.webpushAvailable &&
+    input.pushSupported &&
+    input.permission !== 'denied' &&
+    !input.currentBrowserRegistered &&
+    !input.dismissed
+  )
+}
+
+export function shouldShowPushPromptBanner(
+  input: PushBannerEligibilityInput,
+): boolean {
+  return (
+    canPromptToEnablePush(input) &&
+    (Boolean(input.promptedAfterSubscribe) || (input.notifyWebPush && input.hasSubscriptions))
+  )
 }

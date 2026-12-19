@@ -106,6 +106,9 @@
             class="page-fab-slot"
             :class="{ 'page-fab-slot--above-sheet': hasMobileSheet }"
           />
+          <div v-if="isAuthenticated" class="push-banner-slot">
+            <WebPushPromptBanner />
+          </div>
         </div>
 
         <template v-if="hasEndDrawer && isDesktop">
@@ -141,8 +144,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, provide, readonly, ref,
 import { useRoute, useRouter } from 'vue-router'
 import BrandMark from '@/components/BrandMark.vue'
 import ProfileDialog from '@/components/ProfileDialog.vue'
+import WebPushPromptBanner from '@/components/WebPushPromptBanner.vue'
 import { END_DRAWER_KEY } from '@/composables/useEndDrawer'
 import { useAuthStore } from '@/stores/auth'
+import { usePushPromptStore } from '@/stores/pushPrompt'
 import { formatUsernameForUrl } from '@/utils/user'
 
 interface NavItem {
@@ -154,6 +159,7 @@ interface NavItem {
 }
 
 const authStore = useAuthStore()
+const pushPromptStore = usePushPromptStore()
 const route = useRoute()
 const router = useRouter()
 
@@ -246,6 +252,18 @@ watch(
   [() => route.meta.hasEndDrawer, () => route.meta.fullWidth, isAuthenticated, isDesktop],
   () => {
     void syncDrawersForRoute()
+  },
+  { immediate: true },
+)
+
+watch(
+  () => authStore.user?.uid,
+  (uid) => {
+    if (uid) {
+      void pushPromptStore.refresh()
+    } else {
+      pushPromptStore.reset()
+    }
   },
   { immediate: true },
 )
@@ -395,6 +413,20 @@ function closeDrawerIfOverlay(): void {
 }
 
 .page-fab-slot > * {
+  pointer-events: auto;
+}
+
+.push-banner-slot {
+  position: absolute;
+  top: 0.75rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 7;
+  width: min(38rem, calc(100% - 1.5rem));
+  pointer-events: none;
+}
+
+.push-banner-slot > * {
   pointer-events: auto;
 }
 

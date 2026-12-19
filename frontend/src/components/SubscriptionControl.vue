@@ -46,6 +46,7 @@ import type { M3eMenuItemCheckboxElement } from '@m3e/web/menu'
 import { M3eSnackbar } from '@m3e/web/snackbar'
 import { computed, ref, useId } from 'vue'
 import { userService } from '@/services/user'
+import { usePushPromptStore } from '@/stores/pushPrompt'
 
 export interface SubscriptionControlState {
   is_subscribed: boolean
@@ -75,6 +76,7 @@ const emit = defineEmits<{
 
 const menuId = `subscription-menu-${useId()}`
 const busy = ref(false)
+const pushPromptStore = usePushPromptStore()
 
 const subscriptionLabel = computed(() => {
   if (props.subscribeRaces && props.subscribePractice) return 'Subscribed · All'
@@ -104,6 +106,7 @@ async function handleSubscribe(): Promise<void> {
         : `Subscribed to ${props.displayName}'s races`,
       { duration: 3500 },
     )
+    void pushPromptStore.promptAfterSubscribe(props.displayName, props.defaultScope)
   } catch (err) {
     M3eSnackbar.open(err instanceof Error ? err.message : 'Unable to update subscription', {
       duration: 4000,

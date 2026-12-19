@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  PUSH_PROMPT_DISMISSED_KEY_PREFIX,
   arrayBufferToBase64Url,
+  canPromptToEnablePush,
   extractPushSubscriptionPayload,
   formatPushDeviceLabel,
+  getPushPromptDismissedKey,
+  isEndpointRegistered,
+  isPushPromptDismissed,
+  setPushPromptDismissed,
+  shouldShowPushPromptBanner,
   urlBase64ToUint8Array,
 } from '../webPush.ts'
+import type { StorageLike } from '../webPush.ts'
 
 describe('webPush base64url helpers', () => {
   it('decodes unpadded URL-safe base64 VAPID keys to Uint8Array', () => {
@@ -70,5 +78,124 @@ describe('formatPushDeviceLabel', () => {
     )
     assert.equal(formatPushDeviceLabel(null), 'Browser device')
     assert.equal(formatPushDeviceLabel('   '), 'Browser device')
+  })
+})
+
+function createMemoryStorage(): StorageLike {
+  const map = new Map<string, string>()
+  return {
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => {
+      map.set(key, value)
+    },
+    removeItem: (key) => {
+      map.delete(key)
+    },
+  }
+}
+
+describe('webPush prompt helpers', () => {
+  it('tracks dismissal per user in storage', () => {
+    const storage = createMemoryStorage()
+    assert.equal(
+      getPushPromptDismissedKey('user-1'),
+      `${PUSH_PROMPT_DISMISSED_KEY_PREFIX}user-1`,
+    )
+    assert.equal(isPushPromptDismissed('user-1', storage), false)
+
+    setPushPromptDismissed('user-1', true, storage)
+    assert.equal(isPushPromptDismissed('user-1', storage), true)
+    assert.equal(isPushPromptDismissed('user-2', storage), false)
+
+    setPushPromptDismissed('user-1', false, storage)
+    assert.equal(isPushPromptDismissed('user-1', storage), false)
+
+    assert.equal(isPushPromptDismissed(null, storage), false)
+    assert.equal(isPushPromptDismissed('', storage), false)
+    assert.equal(isPushPromptDismissed('user-1', null), false)
+    setPushPromptDismissed(null, true, storage)
+    setPushPromptDismissed('user-1', true, null)
+    assert.equal(isPushPromptDismissed('user-1', storage), false)
+  })
+
+  it('checks whether the browser endpoint is registered', () => {
+    const endpoints = ['https://push.example.com/1', 'https://push.example.com/2']
+    assert.equal(isEndpointRegistered('https://push.example.com/1', endpoints), true)
+    assert.equal(isEndpointRegistered('https://push.example.com/3', endpoints), false)
+    assert.equal(isEndpointRegistered(null, endpoints), false)
+    assert.equal(isEndpointRegistered(undefined, endpoints), false)
+    assert.equal(isEndpointRegistered('', endpoints), false)
+  })
+
+  it('evaluates canPromptToEnablePush eligibility', () => {
+    const base = {
+      authenticated: true,
+      webpushAvailable: true,
+      pushSupported: true,
+      permission: 'default' as const,
+      currentBrowserRegistered: false,
+      dismissed: false,
+    }
+
+    assert.equal(canPromptToEnablePush(base), true)
+    assert.equal(canPromptToEnablePush({ ...base, permission: 'granted' }), true)
+    assert.equal(canPromptToEnablePush({ ...base, authenticated: false }), false)
+    assert.equal(canPromptToEnablePush({ ...base, webpushAvailable: false }), false)
+    assert.equal(canPromptToEnablePush({ ...base, pushSupported: false }), false)
+    assert.equal(canPromptToEnablePush({ ...base, permission: 'denied' }), false)
+    assert.equal(canPromptToEnablePush({ ...base, permission: 'unsupported' }), true)
+    assert.equal(canPromptToEnablePush({ ...base, currentBrowserRegistered: true }), false)
+    assert.equal(canPromptToEnablePush({ ...base, dismissed: true }), false)
+  })
+
+  it('evaluates shouldShowPushPromptBanner eligibility', () => {
+    const base = {
+      authenticated: true,
+      webpushAvailable: true,
+      pushSupported: true,
+      permission: 'default' as const,
+      currentBrowserRegistered: false,
+      dismissed: false,
+      notifyWebPush: true,
+      hasSubscriptions: true,
+      promptedAfterSubscribe: false,
+    }
+
+    assert.equal(shouldShowPushPromptBanner(base), true)
+    assert.equal(shouldShowPushPromptBanner({ ...base, notifyWebPush: false }), false)
+    assert.equal(shouldShowPushPromptBanner({ ...base, hasSubscriptions: false }), false)
+    assert.equal(
+      shouldShowPushPromptBanner({
+        ...base,
+        notifyWebPush: false,
+        hasSubscriptions: false,
+        promptedAfterSubscribe: true,
+      }),
+      true,
+    )
+    assert.equal(
+      shouldShowPushPromptBanner({
+        ...base,
+        promptedAfterSubscribe: true,
+        dismissed: true,
+      }),
+      false,
+    )
+    assert.equal(
+      shouldShowPushPromptBanner({
+        ...base,
+        promptedAfterSubscribe: true,
+        permission: 'denied',
+      }),
+      false,
+    )
+    assert.equal(
+      shouldShowPushPromptBanner({
+        ...base,
+        promptedAfterSubscribe: true,
+        currentBrowserRegistered: true,
+      }),
+      false,
+    )
   })
 })
