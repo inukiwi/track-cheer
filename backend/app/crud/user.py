@@ -346,6 +346,7 @@ async def subscribe_to_user(
             select(UserSubscription)
             .where(UserSubscription.subscriber_uid == subscriber_uid)
             .where(UserSubscription.subscribed_user_uid == subscribed_user.uid)
+            .execution_options(populate_existing=True)
         )
     ).scalar_one()
 
@@ -523,7 +524,11 @@ async def upsert_push_subscription(
     )
     sub_uid = (await db.execute(stmt)).scalar_one()
     await db.commit()
-    result = await db.execute(select(PushSubscription).where(PushSubscription.uid == sub_uid))
+    result = await db.execute(
+        select(PushSubscription)
+        .where(PushSubscription.uid == sub_uid)
+        .execution_options(populate_existing=True)
+    )
     return result.scalar_one()
 
 

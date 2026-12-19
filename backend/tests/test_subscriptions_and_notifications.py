@@ -1118,3 +1118,49 @@ async def test_crud_delete_expired_practice_sessions_queries_cheer_filename():
     assert audio_filenames == ["cheer-1.ogg"]
     assert "cheer_messages.filename" in captured_sql[1]
     fake_db.commit.assert_awaited_once()
+
+
+async def test_subscribe_to_user_refreshes_existing_identity_map_row(monkeypatch):
+    subscriber_uid = uuid.uuid4()
+    target = _make_user(username="alice", display_name="Alice")
+    updated_row = UserSubscription(
+        subscriber_uid=subscriber_uid,
+        subscribed_user_uid=target.uid,
+        subscribe_races=False,
+        subscribe_practice=True,
+        created_at=datetime.now(UTC),
+    )
+
+    class _DummyResult:
+        def scalar_one(self):
+            return updated_row
+
+    captured_stmts = []
+
+    async def fake_execute(stmt):
+        captured_stmts.append(stmt)
+        if len(captured_stmts) == 2:
+            return _DummyResult()
+        return None
+
+    fake_db = AsyncMock()
+    fake_db.execute = fake_execute
+    monkeypatch.setattr(
+        crud_user,
+        "_load_race_highlights_by_user",
+        AsyncMock(return_value=({}, {})),
+    )
+
+    info = await crud_user.subscribe_to_user(
+        fake_db,
+        subscriber_uid=subscriber_uid,
+        subscribed_user=target,
+        subscribe_races=False,
+        subscribe_practice=True,
+    )
+
+    assert len(captured_stmts) == 2
+    assert captured_stmts[1].get_execution_options().get("populate_existing") is True
+    assert info.subscribe_races is False
+    assert info.subscribe_practice is True
+    fake_db.commit.assert_awaited_once()

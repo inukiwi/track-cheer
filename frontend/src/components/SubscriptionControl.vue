@@ -20,20 +20,20 @@
     <m3e-menu :id="menuId" position-x="before">
       <m3e-menu-item-checkbox
         :checked="subscribeRaces"
-        :disabled="busy"
-        @change="handleToggleScope('races', $event)"
+        :disabled="busy || disabled"
+        @click="handleToggleScope('races', $event)"
       >
         Races
       </m3e-menu-item-checkbox>
       <m3e-menu-item-checkbox
         :checked="subscribePractice"
-        :disabled="busy"
-        @change="handleToggleScope('practice', $event)"
+        :disabled="busy || disabled"
+        @click="handleToggleScope('practice', $event)"
       >
         Practice sessions
       </m3e-menu-item-checkbox>
       <m3e-divider />
-      <m3e-menu-item class="menu-item-danger" :disabled="busy" @click="handleUnsubscribe">
+      <m3e-menu-item class="menu-item-danger" :disabled="busy || disabled" @click="handleUnsubscribe">
         <m3e-icon slot="icon" name="notifications_off" />
         Unsubscribe
       </m3e-menu-item>
@@ -114,15 +114,22 @@ async function handleSubscribe(): Promise<void> {
 }
 
 async function handleToggleScope(scope: 'races' | 'practice', event: Event): Promise<void> {
-  const target = event.target as M3eMenuItemCheckboxElement | null
-  if (!target || busy.value || props.disabled) return
+  const target = event.currentTarget as M3eMenuItemCheckboxElement | null
+  if (!target || busy.value || props.disabled) {
+    event.preventDefault()
+    return
+  }
 
-  const checked = Boolean(target.checked)
-  const nextRaces = scope === 'races' ? checked : props.subscribeRaces
-  const nextPractice = scope === 'practice' ? checked : props.subscribePractice
+  const currentChecked = scope === 'races' ? props.subscribeRaces : props.subscribePractice
+  const nextChecked = !currentChecked
+  const nextRaces = scope === 'races' ? nextChecked : props.subscribeRaces
+  const nextPractice = scope === 'practice' ? nextChecked : props.subscribePractice
 
   if (!nextRaces && !nextPractice) {
-    await handleUnsubscribe()
+    const unsubscribed = await handleUnsubscribe()
+    if (!unsubscribed) {
+      target.checked = currentChecked
+    }
     return
   }
 
@@ -132,13 +139,14 @@ async function handleToggleScope(scope: 'races' | 'practice', event: Event): Pro
       subscribe_races: nextRaces,
       subscribe_practice: nextPractice,
     })
+    target.checked = scope === 'races' ? updated.subscribe_races : updated.subscribe_practice
     emit('updated', {
       is_subscribed: true,
       subscribe_races: updated.subscribe_races,
       subscribe_practice: updated.subscribe_practice,
     })
   } catch (err) {
-    target.checked = scope === 'races' ? props.subscribeRaces : props.subscribePractice
+    target.checked = currentChecked
     M3eSnackbar.open(err instanceof Error ? err.message : 'Unable to update subscription', {
       duration: 4000,
     })
@@ -147,8 +155,8 @@ async function handleToggleScope(scope: 'races' | 'practice', event: Event): Pro
   }
 }
 
-async function handleUnsubscribe(): Promise<void> {
-  if (busy.value || props.disabled) return
+async function handleUnsubscribe(): Promise<boolean> {
+  if (busy.value || props.disabled) return false
   busy.value = true
   try {
     await userService.unsubscribeFromUser(props.username)
@@ -158,10 +166,12 @@ async function handleUnsubscribe(): Promise<void> {
       subscribe_practice: false,
     })
     M3eSnackbar.open(`Unsubscribed from ${props.displayName}`, { duration: 3500 })
+    return true
   } catch (err) {
     M3eSnackbar.open(err instanceof Error ? err.message : 'Unable to unsubscribe', {
       duration: 4000,
     })
+    return false
   } finally {
     busy.value = false
   }
